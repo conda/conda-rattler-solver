@@ -70,3 +70,6 @@
   github: h-vetinari
   num_commits: 1
   first_commit: 2026-10-19 15:55:21
+- name: pre-commit-ci[bot]
+  email: 66853113+pre-commit-ci[bot]@users.noreply.github.com
+  github: pre-commit-ci[bot]
