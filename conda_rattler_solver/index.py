@@ -202,53 +202,40 @@ class RattlerIndexHelper:
     def bind_channel_depends(
         self, index: Mapping[str | tuple[str, str], _ChannelRepoInfo]
     ) -> None:
-        """Strip channel prefixes from depends and drop records from other channels (#242)."""
+        """Strip channel:: from depends; drop records from other channels (#242)."""
         loaded = []
         required: dict[str, list[MatchSpec]] = defaultdict(list)
         for info in index.values():
             if not info.local_json:
                 continue
             with open(info.local_json) as fh:
-                repodata = json.load(fh)
-            loaded.append((info, repodata))
+                data = json.load(fh)
+            loaded.append((info, data))
             for section in ("packages", "packages.conda"):
-                for record in repodata.get(section, {}).values():
-                    for dep in record.get("depends") or ():
+                for rec in (data.get(section) or {}).values():
+                    for dep in rec.get("depends") or ():
                         spec = MatchSpec(dep)
                         if spec.get_raw_value("channel") is not None:
                             required[spec.name].append(spec)
         if not required:
             return
 
-        for info, repodata in loaded:
+        for info, data in loaded:
             changed = False
             for section in ("packages", "packages.conda"):
-                packages = repodata.get(section) or {}
-                kept = {}
-                for filename, record in packages.items():
-                    depends = record.get("depends") or []
-                    new_depends = []
-                    for dep in depends:
-                        spec = MatchSpec(dep)
-                        if spec.get_raw_value("channel") is None:
-                            new_depends.append(dep)
-                            continue
-                        changed = True
-                        new_depends.append(
-                            str(
-                                MatchSpec(
-                                    **{
-                                        field: value
-                                        for field in MatchSpec.FIELD_NAMES
-                                        if field != "channel"
-                                        and (value := spec.get_raw_value(field)) is not None
-                                    }
-                                )
-                            )
-                        )
-                    if new_depends != depends:
-                        record = {**record, "depends": new_depends}
-                    name = record.get("name")
+                pkgs, kept = data.get(section) or {}, {}
+                for fn, rec in pkgs.items():
+                    deps = rec.get("depends") or []
+                    new_deps = []
+                    for dep in deps:
+                        if MatchSpec(dep).get_raw_value("channel") is None:
+                            new_deps.append(dep)
+                        else:
+                            new_deps.append(dep.rsplit("::", 1)[-1])
+                            changed = True
+                    if new_deps != deps:
+                        rec = {**rec, "depends": new_deps}
+                    name = rec.get("name")
                     if name in required and info.channel is not None:
                         probe = PackageRecord(
                             name=name,
@@ -261,24 +248,24 @@ class RattlerIndexHelper:
                         if not all(spec.match(probe) for spec in required[name]):
                             changed = True
                             continue
-                    kept[filename] = record
-                if kept != packages:
-                    repodata[section] = kept
+                    kept[fn] = rec
+                if kept != pkgs:
+                    data[section] = kept
                     changed = True
             if not changed:
                 continue
             with NamedTemporaryFile(suffix=".json", delete=False, mode="w") as fh:
-                fh.write(json_dump(repodata, indent=None, separators=(",", ":")))
+                fh.write(json_dump(data, indent=None, separators=(",", ":")))
             path = Path(fh.name)
             self._unlink_on_del.append(path)
             subdir = info.repo.subdir
-            channel_url = (
+            base = (
                 info.noauth_url[: -len(subdir) - 1]
                 if info.noauth_url.endswith(f"/{subdir}")
                 else info.noauth_url
             )
             info.repo.close()
-            info.repo = rattler.SparseRepoData(rattler.Channel(channel_url), subdir, path)
+            info.repo = rattler.SparseRepoData(rattler.Channel(base), subdir, path)
             info.local_json = str(path)
 
     def solve_sources(
