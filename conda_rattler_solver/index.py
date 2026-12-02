@@ -202,7 +202,7 @@ class RattlerIndexHelper:
         self, index: Mapping[str | tuple[str, str], _ChannelRepoInfo]
     ) -> None:
         """Strip channel:: from depends; drop records from other channels (#242)."""
-        # Collect channel:: pins and keep each repodata JSON in memory.
+        # Scan repodata for channel:: pins (classic binding).
         loaded, pins = [], defaultdict(list)
         for info in index.values():
             if not info.local_json:
@@ -222,24 +222,21 @@ class RattlerIndexHelper:
         if not pins:
             return
 
-        # Rewrite each channel: strip channel:: from depends, drop wrong-channel records.
+        # Strip channel:: (rattler would treat it as a name) and drop other-channel records.
         for info, data in loaded:
             changed = False
             for section in ("packages", "packages.conda"):
                 pkgs, kept = data.get(section) or {}, {}
                 for fn, rec in pkgs.items():
-                    # rattler treats "channel::name" as a package name; strip the channel.
                     deps = rec.get("depends") or []
-                    new = []
-                    for dep in deps:
-                        if "::" in dep and MatchSpec(dep).get_raw_value("channel"):
-                            new.append(dep.rsplit("::", 1)[-1])
-                            changed = True
-                        else:
-                            new.append(dep)
+                    new = [
+                        d.rsplit("::", 1)[-1]
+                        if "::" in d and MatchSpec(d).get_raw_value("channel")
+                        else d
+                        for d in deps
+                    ]
                     if new != deps:
-                        rec = {**rec, "depends": new}
-                    # Classic binding: a channel::pkg pin must come from that channel.
+                        rec, changed = {**rec, "depends": new}, True
                     name = rec.get("name")
                     if (
                         name in pins
@@ -254,7 +251,7 @@ class RattlerIndexHelper:
                     changed = True
             if not changed:
                 continue
-            # Persist rewritten JSON and reopen SparseRepoData on it.
+            # Write temp JSON and point SparseRepoData at it.
             with NamedTemporaryFile(suffix=".json", delete=False, mode="w") as fh:
                 fh.write(json_dump(data, indent=None, separators=(",", ":")))
             path = Path(fh.name)
