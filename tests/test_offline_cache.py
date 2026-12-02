@@ -112,3 +112,35 @@ def test_offline_cache_transaction(
     unlink, link = solver.solve_for_diff()
     assert not unlink
     assert not link
+
+
+def test_offline_create_empty_environment_with_empty_cache(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    conda_cli: CondaCLIFixture,
+) -> None:
+    """Offline empty-environment create with an empty package cache.
+
+    https://github.com/conda/conda-rattler-solver/issues/266
+    """
+    prefix = tmp_path / "env"
+    monkeypatch.setenv("CONDA_PKGS_DIRS", str(tmp_path / "pkgs"))
+    monkeypatch.setenv("CONDA_OFFLINE", "true")
+    monkeypatch.setenv("CONDA_NOTIFY_OUTDATED_CONDA", "false")
+    monkeypatch.setenv("CONDA_REPODATA_USE_SHARDS", "false")
+    monkeypatch.setenv("CONDA_REPODATA_USE_ZST", "false")
+    reset_context()
+    PackageCacheData.clear()
+
+    conda_cli(
+        "create",
+        f"--prefix={prefix}",
+        "--solver=rattler",
+        "--offline",
+        "--override-channels",
+        "--channel=conda-forge",
+        "--no-default-packages",
+        "--yes",
+    )
+
+    assert not list(PrefixData(prefix).reload().iter_records())

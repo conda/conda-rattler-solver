@@ -268,7 +268,7 @@ class RattlerIndexHelper:
                     return info
             raise
 
-    def _fetch_channel(self, url: str) -> tuple[str, os.PathLike]:
+    def _fetch_channel(self, url: str) -> tuple[str, os.PathLike | bytes]:
         channel = Channel.from_url(url)
         if not channel.subdir:
             raise ValueError(f"Channel URLs must specify a subdir! Provided: {url}")
@@ -285,34 +285,50 @@ class RattlerIndexHelper:
         subdir_data = SubdirData(channel, repodata_fn=self._repodata_fn)
         json_path, _ = subdir_data.repo_fetch.fetch_latest_path()
 
+        if not Path(json_path).exists():
+            # Offline solves with no cached repodata return empty metadata and no cache file.
+            log.debug("No cached repodata for %s; using empty repodata", url)
+            return url, json_dump(
+                empty_repodata_dict(channel.subdir),
+                indent=None,
+                separators=(",", ":"),
+            ).encode()
+
         return url, json_path
 
-    def _json_path_to_repo_info(self, url: str, json_path: str) -> _ChannelRepoInfo:
+    def _json_to_repo_info(
+        self, url: str, json_source: str | os.PathLike | bytes
+    ) -> _ChannelRepoInfo:
         channel = Channel.from_url(url)
         noauth_url = channel.urls(with_credentials=False, subdirs=(channel.subdir,))[0]
-        json_path = Path(json_path)
-        if (
-            sys.platform == "win32"
-            and os.environ.get("CI")
-            and os.environ.get("PYTEST_CURRENT_TEST")
-        ):
-            # TODO: Investigate why we need this race condition workaround on Windows CI only
-            random_hex = "".join(random.choices(hexdigits, k=6)).lower()
-            path_copy = json_path.parent / f"{json_path.stem}.copy-{random_hex}.json"
-            shutil.copy(json_path, path_copy)
-            json_path = path_copy
-            self._unlink_on_del.append(path_copy)
         # Keep the rattler channel unauthenticated so specs naming the channel
         # (e.g. 'channel::package') match records cleanly; download credentials
         # are restored when converting the selected records (see to_conda_record).
         rattler_channel = rattler.Channel(noauth_url.rsplit("/", 1)[0])
-        repo = rattler.SparseRepoData(rattler_channel, channel.subdir, json_path)
+        if isinstance(json_source, bytes):
+            repo = rattler.SparseRepoData.from_bytes(rattler_channel, channel.subdir, json_source)
+            local_json = None
+        else:
+            json_source = Path(json_source)
+            if (
+                sys.platform == "win32"
+                and os.environ.get("CI")
+                and os.environ.get("PYTEST_CURRENT_TEST")
+            ):
+                # TODO: Investigate why we need this race condition workaround on Windows CI only
+                random_hex = "".join(random.choices(hexdigits, k=6)).lower()
+                path_copy = json_source.parent / f"{json_source.stem}.copy-{random_hex}.json"
+                shutil.copy(json_source, path_copy)
+                json_source = path_copy
+                self._unlink_on_del.append(path_copy)
+            repo = rattler.SparseRepoData(rattler_channel, channel.subdir, json_source)
+            local_json = json_source
         return _ChannelRepoInfo(
             repo=repo,
             channel=channel,
             full_url=url,
             noauth_url=noauth_url,
-            local_json=json_path,
+            local_json=local_json,
             installed=self.in_state.installed if self.in_state else {},
             package_format=self._package_format,
         )
@@ -457,7 +473,7 @@ class RattlerIndexHelper:
             with NamedTemporaryFile(suffix=".json", delete=False, mode="w") as f:
                 f.write(json_dump(repodata, indent=None, separators=(",", ":")))
             self._unlink_on_del.append(Path(f.name))
-            info = self._json_path_to_repo_info(url, f.name)
+            info = self._json_to_repo_info(url, f.name)
             index[info.noauth_url] = info
         return index
 
@@ -477,12 +493,12 @@ class RattlerIndexHelper:
             else partial(ThreadLimitedThreadPoolExecutor, max_workers=context.repodata_threads)
         )
         with Executor() as executor:
-            jsons = {url: str(path) for (url, path) in executor.map(self._fetch_channel, urls)}
+            jsons = dict(executor.map(self._fetch_channel, urls))
 
         # 2. Create repos in same order as `urls`
         index = {}
         for url in urls:
-            info = self._json_path_to_repo_info(url, jsons[url])
+            info = self._json_to_repo_info(url, jsons[url])
             index[info.noauth_url] = info
 
         return index
