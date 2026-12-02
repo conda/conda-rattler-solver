@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import os
 import random
 import shutil
 import sys
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -22,6 +24,8 @@ from conda.common.url import path_to_url, remove_auth, split_anaconda_token
 from conda.core.package_cache_data import PackageCacheData
 from conda.core.subdir_data import SubdirData
 from conda.models.channel import Channel, MultiChannel
+from conda.models.match_spec import MatchSpec
+from conda.models.records import PackageRecord
 
 from .utils import empty_repodata_dict, rattler_record_to_conda_record
 
@@ -32,8 +36,7 @@ if TYPE_CHECKING:
     from conda.common.path import PathsType
     from conda.gateways.shards import BuildRepodataSubset
     from conda.gateways.shards.typing import Shards
-    from conda.models.match_spec import MatchSpec
-    from conda.models.records import PackageCacheRecord, PackageRecord
+    from conda.models.records import PackageCacheRecord
 
     from .state import SolverInputState
 
@@ -165,6 +168,7 @@ class RattlerIndexHelper:
                     for info in self._load_pkgs_cache(pkgs_dirs)
                 }
             )
+        self.bind_channel_depends(self._index)
 
     @classmethod
     def from_platform_aware_channel(cls, channel: Channel) -> Self:
@@ -191,7 +195,91 @@ class RattlerIndexHelper:
                 if repo_info.noauth_url == new_repo_info.noauth_url:
                     repo_info.repo.close()
                     repo_info.repo = new_repo_info.repo
+                    repo_info.local_json = new_repo_info.local_json
                     break
+        self.bind_channel_depends(self._index)
+
+    def bind_channel_depends(
+        self, index: Mapping[str | tuple[str, str], _ChannelRepoInfo]
+    ) -> None:
+        """Strip channel prefixes from depends and drop records from other channels (#242)."""
+        loaded = []
+        required: dict[str, list[MatchSpec]] = defaultdict(list)
+        for info in index.values():
+            if not info.local_json:
+                continue
+            with open(info.local_json) as fh:
+                repodata = json.load(fh)
+            loaded.append((info, repodata))
+            for section in ("packages", "packages.conda"):
+                for record in repodata.get(section, {}).values():
+                    for dep in record.get("depends") or ():
+                        spec = MatchSpec(dep)
+                        if spec.get_raw_value("channel") is not None:
+                            required[spec.name].append(spec)
+        if not required:
+            return
+
+        for info, repodata in loaded:
+            changed = False
+            for section in ("packages", "packages.conda"):
+                packages = repodata.get(section) or {}
+                kept = {}
+                for filename, record in packages.items():
+                    depends = record.get("depends") or []
+                    new_depends = []
+                    for dep in depends:
+                        spec = MatchSpec(dep)
+                        if spec.get_raw_value("channel") is None:
+                            new_depends.append(dep)
+                            continue
+                        changed = True
+                        new_depends.append(
+                            str(
+                                MatchSpec(
+                                    **{
+                                        field: value
+                                        for field in MatchSpec.FIELD_NAMES
+                                        if field != "channel"
+                                        and (value := spec.get_raw_value(field)) is not None
+                                    }
+                                )
+                            )
+                        )
+                    if new_depends != depends:
+                        record = {**record, "depends": new_depends}
+                    name = record.get("name")
+                    if name in required and info.channel is not None:
+                        probe = PackageRecord(
+                            name=name,
+                            version="0",
+                            build="0",
+                            build_number=0,
+                            channel=info.channel,
+                            subdir="noarch",
+                        )
+                        if not all(spec.match(probe) for spec in required[name]):
+                            changed = True
+                            continue
+                    kept[filename] = record
+                if kept != packages:
+                    repodata[section] = kept
+                    changed = True
+            if not changed:
+                continue
+            with NamedTemporaryFile(suffix=".json", delete=False, mode="w") as fh:
+                fh.write(json_dump(repodata, indent=None, separators=(",", ":")))
+            path = Path(fh.name)
+            self._unlink_on_del.append(path)
+            subdir = info.repo.subdir
+            channel_url = (
+                info.noauth_url[: -len(subdir) - 1]
+                if info.noauth_url.endswith(f"/{subdir}")
+                else info.noauth_url
+            )
+            info.repo.close()
+            info.repo = rattler.SparseRepoData(rattler.Channel(channel_url), subdir, path)
+            info.local_json = str(path)
 
     def solve_sources(
         self, *, sparse: bool = False, allow_build_downgrades: bool = False
