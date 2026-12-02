@@ -24,8 +24,7 @@ from conda.common.url import path_to_url, remove_auth, split_anaconda_token
 from conda.core.package_cache_data import PackageCacheData
 from conda.core.subdir_data import SubdirData
 from conda.models.channel import Channel, MultiChannel
-from conda.models.match_spec import MatchSpec
-from conda.models.records import PackageRecord
+from conda.models.match_spec import ChannelMatch, MatchSpec
 
 from .utils import empty_repodata_dict, rattler_record_to_conda_record
 
@@ -36,7 +35,7 @@ if TYPE_CHECKING:
     from conda.common.path import PathsType
     from conda.gateways.shards import BuildRepodataSubset
     from conda.gateways.shards.typing import Shards
-    from conda.models.records import PackageCacheRecord
+    from conda.models.records import PackageCacheRecord, PackageRecord
 
     from .state import SolverInputState
 
@@ -203,8 +202,7 @@ class RattlerIndexHelper:
         self, index: Mapping[str | tuple[str, str], _ChannelRepoInfo]
     ) -> None:
         """Strip channel:: from depends; drop records from other channels (#242)."""
-        loaded = []
-        required: dict[str, list[MatchSpec]] = defaultdict(list)
+        loaded, pins = [], defaultdict(list)
         for info in index.values():
             if not info.local_json:
                 continue
@@ -214,10 +212,13 @@ class RattlerIndexHelper:
             for section in ("packages", "packages.conda"):
                 for rec in (data.get(section) or {}).values():
                     for dep in rec.get("depends") or ():
+                        if "::" not in dep:
+                            continue
                         spec = MatchSpec(dep)
-                        if spec.get_raw_value("channel") is not None:
-                            required[spec.name].append(spec)
-        if not required:
+                        channel = spec.get_raw_value("channel")
+                        if channel is not None:
+                            pins[spec.name].append(ChannelMatch(channel))
+        if not pins:
             return
 
         for info, data in loaded:
@@ -226,28 +227,23 @@ class RattlerIndexHelper:
                 pkgs, kept = data.get(section) or {}, {}
                 for fn, rec in pkgs.items():
                     deps = rec.get("depends") or []
-                    new_deps = []
+                    new = []
                     for dep in deps:
-                        if MatchSpec(dep).get_raw_value("channel") is None:
-                            new_deps.append(dep)
+                        if "::" in dep and MatchSpec(dep).get_raw_value("channel"):
+                            new.append(dep.rsplit("::", 1)[-1])
+                            changed = True
                         else:
-                            new_deps.append(dep.rsplit("::", 1)[-1])
-                            changed = True
-                    if new_deps != deps:
-                        rec = {**rec, "depends": new_deps}
+                            new.append(dep)
+                    if new != deps:
+                        rec = {**rec, "depends": new}
                     name = rec.get("name")
-                    if name in required and info.channel is not None:
-                        probe = PackageRecord(
-                            name=name,
-                            version="0",
-                            build="0",
-                            build_number=0,
-                            channel=info.channel,
-                            subdir="noarch",
-                        )
-                        if not all(spec.match(probe) for spec in required[name]):
-                            changed = True
-                            continue
+                    if (
+                        name in pins
+                        and info.channel is not None
+                        and not all(ch.match(info.channel) for ch in pins[name])
+                    ):
+                        changed = True
+                        continue
                     kept[fn] = rec
                 if kept != pkgs:
                     data[section] = kept
