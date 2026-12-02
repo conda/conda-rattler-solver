@@ -58,10 +58,7 @@ log = logging.getLogger(f"conda.{__name__}")
 CHANNEL_PRIORITY_MAP = {
     ChannelPriority.STRICT: rattler.ChannelPriority.Strict,
     ChannelPriority.FLEXIBLE: rattler.ChannelPriority.Flexible,
-    # A variant of rattler's `Disabled` channel priority that uses the
-    # channel order to break ties between candidates with the same version
-    # before comparing build numbers.
-    ChannelPriority.DISABLED: rattler.ChannelPriority.VersionFirst,
+    ChannelPriority.DISABLED: rattler.ChannelPriority.Disabled,
 }
 
 
@@ -321,6 +318,7 @@ class RattlerSolver(Solver):
                 neutered=dict(out_state.neutered),
                 conflicts=dict(out_state.conflicts),
                 pins=dict(out_state.pins),
+                installed_without_candidates=set(out_state.installed_without_candidates),
             )
         else:
             # Didn't find a solution after all attempts, let's unfreeze everything
@@ -375,8 +373,6 @@ class RattlerSolver(Solver):
           the installed packages, history or lockfiles).
         - pinned_packages: Records that MUST be present if needed. It will not allow any other
           variant.
-        - additional_packages: Records that should be included in the solve, but should not be
-          preferred. Can be useful to represent packages that are already installed in the prefix.
         - virtual_packages: Details of the system.
         """
         solve_kwargs = {
@@ -385,8 +381,6 @@ class RattlerSolver(Solver):
             "channel_priority": CHANNEL_PRIORITY_MAP[context.channel_priority],
             "strategy": "highest",
             "add_pip_as_python_dependency": context.add_pip_as_python_dependency,
-            # rattler filters every source by format, including the wrappers used for updates
-            "package_format_selection": index._package_format,
         }
         if in_state.is_updating:
             # MatchSpec fields are combined with AND, so a build-number constraint
@@ -397,7 +391,10 @@ class RattlerSolver(Solver):
             solve_kwargs.update(sources=sources, platforms=index._subdirs)
         else:
             solve = rattler.solve_with_sparse_repodata
-            solve_kwargs.update(sparse_repodata=index.solve_sources(sparse=True))
+            solve_kwargs.update(
+                sparse_repodata=index.solve_sources(sparse=True),
+                package_format_selection=index._package_format,
+            )
         if log.isEnabledFor(logging.DEBUG):
             dumped = json.dumps(solve_kwargs, indent=2, default=str, sort_keys=True)
             log.debug("Solver input for attempt %s:\n%s", attempt, dumped)
@@ -617,6 +614,15 @@ class RattlerSolver(Solver):
                 elif action == "lock":
                     locked_packages.append(installed)
 
+        # Add packages marked as missing to the set of locked packages
+        if out_state.installed_without_candidates:
+            already_locked = {record.name for record in locked_packages}
+            for name in out_state.installed_without_candidates:
+                if name in already_locked:
+                    continue
+                if installed := in_state.installed.get(name):
+                    locked_packages.append(installed)
+
         if in_state.is_updating:
             for i, spec in enumerate(specs):
                 spec = MatchSpec(spec)
@@ -640,15 +646,6 @@ class RattlerSolver(Solver):
             ],
             "pinned_packages": [
                 conda_record_to_rattler_record(record) for record in pinned_packages
-            ],
-            "additional_packages": [
-                conda_record_to_rattler_record(record)
-                for record in in_state.installed.values()
-                if all(
-                    not (channel := spec.get_raw_value("channel"))
-                    or MatchSpec(channel=channel).match(record)
-                    for spec in requested_specs.get(record.name, ())
-                )
             ],
         }
 
@@ -754,6 +751,9 @@ class RattlerSolver(Solver):
             elif "cannot be installed because there are no viable options" in line:
                 spec = matchspec_from_solver_diagnostic(f"{words[0]} {words[1].rstrip(',')}")
                 unsatisfiable[spec.name] = spec
+                if (installed := in_state.installed.get(spec.name)) and spec.match(installed):
+                    # Repository candidates may all have unavailable dependencies.
+                    out_state.installed_without_candidates.add(spec.name)
             elif "the constraint" in line and "cannot be fulfilled" in line:
                 unsatisfiable[words[2]] = matchspec_from_solver_diagnostic(" ".join(words[2:-3]))
             elif (
@@ -783,6 +783,7 @@ class RattlerSolver(Solver):
                 # A matching installed package can outlive its channel's candidates.
                 if matches_installed:
                     unsatisfiable[spec.name] = spec
+                    out_state.installed_without_candidates.add(spec.name)
                 else:
                     not_found[spec.name] = spec
 
