@@ -65,8 +65,6 @@ jobs:
 
       - name: Install Bencher CLI
         uses: bencherdev/bencher@b2484bc6734c8e6da4fad141bd13527a11da3988 # v0.6.17
-        with:
-          version: '0.6.12'
 
       - name: Track benchmarks with Bencher
         env:
