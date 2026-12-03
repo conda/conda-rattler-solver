@@ -4,7 +4,7 @@
 
 ### Bug fixes
 
-* Fix channel-qualified depends (e.g. `conda-forge::zlib`). (#242)
+* Fix channel-qualified depends (e.g. `conda-forge::zlib`) to match classic binding. (#242 via #265)
 
 ### Deprecations
 
