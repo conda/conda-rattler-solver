@@ -362,6 +362,34 @@ def test_custom_multichannels(
     assert record["build_number"] == expected_build
 
 
+def test_channel_qualified_dependency_is_binding(
+    tmp_path: Path,
+    conda_cli: CondaCLIFixture,
+    path_factory: PathFactoryFixture,
+) -> None:
+    # #242: dependency names a channel
+    high, low = tmp_path / "high", tmp_path / "low"
+    _make_noarch_package(high, "zlib", "2.0")
+    _make_noarch_package(low, "zlib", "1.0")
+    _make_noarch_package(high, "foo", "1.0", depends=(f"{path_to_url(str(low))}::zlib",))
+
+    stdout, _, _ = conda_cli(
+        "create",
+        f"--prefix={path_factory()}",
+        "--solver=rattler",
+        "--json",
+        "--dry-run",
+        "--override-channels",
+        f"--channel={high}",
+        f"--channel={low}",
+        "foo",
+        raises=DryRunExit,
+    )
+    linked = {pkg["name"]: pkg for pkg in json.loads(stdout)["actions"]["LINK"]}
+    assert linked["zlib"]["version"] == "1.0"
+    assert linked["zlib"]["channel"].endswith("low")
+
+
 def test_custom_multichannels_member_priority(
     tmp_path: Path,
     isolated_condarc_env: dict[str, str],

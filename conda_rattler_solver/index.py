@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import os
 import random
 import shutil
 import sys
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -22,6 +24,7 @@ from conda.common.url import path_to_url, remove_auth, split_anaconda_token
 from conda.core.package_cache_data import PackageCacheData
 from conda.core.subdir_data import SubdirData
 from conda.models.channel import Channel, MultiChannel
+from conda.models.match_spec import ChannelMatch, MatchSpec
 
 from .utils import empty_repodata_dict, rattler_record_to_conda_record
 
@@ -32,7 +35,6 @@ if TYPE_CHECKING:
     from conda.common.path import PathsType
     from conda.gateways.shards import BuildRepodataSubset
     from conda.gateways.shards.typing import Shards
-    from conda.models.match_spec import MatchSpec
     from conda.models.records import PackageCacheRecord, PackageRecord
 
     from .state import SolverInputState
@@ -165,6 +167,7 @@ class RattlerIndexHelper:
                     for info in self._load_pkgs_cache(pkgs_dirs)
                 }
             )
+        self.bind_channel_depends(self._index)
 
     @classmethod
     def from_platform_aware_channel(cls, channel: Channel) -> Self:
@@ -191,7 +194,73 @@ class RattlerIndexHelper:
                 if repo_info.noauth_url == new_repo_info.noauth_url:
                     repo_info.repo.close()
                     repo_info.repo = new_repo_info.repo
+                    repo_info.local_json = new_repo_info.local_json
                     break
+        self.bind_channel_depends(self._index)
+
+    def bind_channel_depends(
+        self, index: Mapping[str | tuple[str, str], _ChannelRepoInfo]
+    ) -> None:
+        """Strip channel:: from depends; drop records from other channels (#242)."""
+        # Scan repodata for channel:: pins (classic binding).
+        loaded, pins = [], defaultdict(list)
+        for info in index.values():
+            if not info.local_json:
+                continue
+            with open(info.local_json) as fh:
+                data = json.load(fh)
+            loaded.append((info, data))
+            for section in ("packages", "packages.conda"):
+                for rec in (data.get(section) or {}).values():
+                    for dep in rec.get("depends") or ():
+                        if "::" not in dep:
+                            continue
+                        spec = MatchSpec(dep)
+                        channel = spec.get_raw_value("channel")
+                        if channel is not None:
+                            pins[spec.name].append(ChannelMatch(channel))
+        if not pins:
+            return
+
+        # Strip channel:: (rattler would treat it as a name) and drop other-channel records.
+        for info, data in loaded:
+            changed = False
+            for section in ("packages", "packages.conda"):
+                pkgs, kept = data.get(section) or {}, {}
+                for fn, rec in pkgs.items():
+                    deps = rec.get("depends") or []
+                    new = [
+                        d.rsplit("::", 1)[-1]
+                        if "::" in d and MatchSpec(d).get_raw_value("channel")
+                        else d
+                        for d in deps
+                    ]
+                    if new != deps:
+                        rec, changed = {**rec, "depends": new}, True
+                    name = rec.get("name")
+                    if (
+                        name in pins
+                        and info.channel is not None
+                        and not all(ch.match(info.channel) for ch in pins[name])
+                    ):
+                        changed = True
+                        continue
+                    kept[fn] = rec
+                if kept != pkgs:
+                    data[section] = kept
+                    changed = True
+            if not changed:
+                continue
+            payload = json_dump(data, indent=None, separators=(",", ":")).encode()
+            subdir = info.repo.subdir
+            base = (
+                info.noauth_url[: -len(subdir) - 1]
+                if info.noauth_url.endswith(f"/{subdir}")
+                else info.noauth_url
+            )
+            info.repo.close()
+            info.repo = rattler.SparseRepoData.from_bytes(rattler.Channel(base), subdir, payload)
+            info.local_json = None
 
     def solve_sources(
         self, *, sparse: bool = False, allow_build_downgrades: bool = False
