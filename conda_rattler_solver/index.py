@@ -251,13 +251,7 @@ class RattlerIndexHelper:
                     changed = True
             if not changed:
                 continue
-            # Write temp JSON and reopen SparseRepoData on it.
-            # from_bytes is fine for tiny empty blobs (#267); full rewritten
-            # repodata currently fails digest parsing on Windows CI.
-            with NamedTemporaryFile(suffix=".json", delete=False, mode="w") as fh:
-                fh.write(json_dump(data, indent=None, separators=(",", ":")))
-            path = Path(fh.name)
-            self._unlink_on_del.append(path)
+            payload = json_dump(data, indent=None, separators=(",", ":")).encode()
             subdir = info.repo.subdir
             base = (
                 info.noauth_url[: -len(subdir) - 1]
@@ -265,8 +259,8 @@ class RattlerIndexHelper:
                 else info.noauth_url
             )
             info.repo.close()
-            info.repo = rattler.SparseRepoData(rattler.Channel(base), subdir, path)
-            info.local_json = str(path)
+            info.repo = rattler.SparseRepoData.from_bytes(rattler.Channel(base), subdir, payload)
+            info.local_json = None
 
     def solve_sources(
         self, *, sparse: bool = False, allow_build_downgrades: bool = False
