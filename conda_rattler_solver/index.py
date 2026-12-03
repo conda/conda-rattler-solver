@@ -533,6 +533,9 @@ class RattlerIndexHelper:
                     value = getattr(record, field, None)
                     if value is not None:
                         record_data[field] = value
+                for digest_field in ("md5", "sha256"):
+                    if record_data.get(digest_field) == "":
+                        del record_data[digest_field]
                 key = "packages" if record.fn.endswith(".tar.bz2") else "packages.conda"
                 repodata_by_subdir[record.subdir][key][record.fn] = record_data
             for subdir_name, repodata in repodata_by_subdir.items():
