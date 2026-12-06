@@ -22,7 +22,6 @@ permissions:
 
 jobs:
   prepare:
-    # template-files-if
     runs-on: ubuntu-slim
     steps:
       - name: Prepare Release Notes
