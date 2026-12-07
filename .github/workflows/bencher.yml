@@ -64,7 +64,7 @@ jobs:
             core.exportVariable("PR_NUMBER", prEvent.number)
 
       - name: Install Bencher CLI
-        uses: bencherdev/bencher@b2484bc6734c8e6da4fad141bd13527a11da3988 # v0.6.17
+        uses: bencherdev/bencher@c1af422ce465c0caec8070ec00e1966ba24c0ef1 # v0.6.19
 
       - name: Track benchmarks with Bencher
         env:
