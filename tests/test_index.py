@@ -168,6 +168,25 @@ def test_package_cache_sources(
         assert info.channel == Channel(str(cache))
 
 
+def test_package_cache_sources_skip_empty_digests(tmp_path: Path) -> None:
+    cache = tmp_path / "pkgs"
+    cache.mkdir()
+    extracted = _make_cache_record(cache, "cached", "noarch")
+    record_path = extracted / "info" / "repodata_record.json"
+    record = json.loads(record_path.read_text())
+    record["md5"] = ""
+    record["sha256"] = ""
+    record_path.write_text(json.dumps(record))
+
+    index = RattlerIndexHelper(channels=(), subdirs=("noarch",), pkgs_dirs=(str(cache),))
+    solved = asyncio.run(
+        rattler.solve_with_sparse_repodata(
+            specs=("cached",), sparse_repodata=index.solve_sources(sparse=True)
+        )
+    )
+    assert [record.name.normalized for record in solved] == ["cached"]
+
+
 @pytest.mark.parametrize(
     "subdirs,cached,missing_subdir,fallback_subdir",
     [
