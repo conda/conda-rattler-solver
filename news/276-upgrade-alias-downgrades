@@ -4,7 +4,7 @@
 
 ### Bug fixes
 
-* Treat `conda upgrade` like `conda update` so that it no longer downgrades installed packages. (#276)
+* Treat `conda upgrade` like `conda update` so that it no longer downgrades installed packages. (#276 via #277)
 
 ### Deprecations
 
