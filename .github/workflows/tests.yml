@@ -392,6 +392,10 @@ jobs:
         if: ${{ matrix.test-type != 'conda-rattler-solver' }}  # CONDA-RATTLER-SOLVER CHANGE
         env:
           PYTHONPATH: ${{ github.workspace }}/conda-rattler-solver  # CONDA-RATTLER-SOLVER CHANGE
+          # CONDA-RATTLER-SOLVER CHANGE: conda-build sets CONDA_ALLOW_SOFTLINKS=false
+          # on import, which overrides this test's condarc. Remove once
+          # https://github.com/conda/conda/issues/17103 is fixed.
+          PYTEST_ADDOPTS: '--deselect tests/test_package_cache_policies.py::test_link_policy_overrides_global_for_its_cache_only[disallow-over-global-allow]'
         run: python -m pytest
           --cov=conda
           --durations-path=durations/${{ runner.os }}.json
@@ -562,6 +566,10 @@ jobs:
         if: ${{ matrix.test-type != 'conda-rattler-solver' }}  # CONDA-RATTLER-SOLVER CHANGE
         env:
           PYTHONPATH: ${{ github.workspace }}/conda-rattler-solver  # CONDA-RATTLER-SOLVER CHANGE
+          # CONDA-RATTLER-SOLVER CHANGE: conda-build sets CONDA_ALLOW_SOFTLINKS=false
+          # on import, which overrides this test's condarc. Remove once
+          # https://github.com/conda/conda/issues/17103 is fixed.
+          PYTEST_ADDOPTS: '--deselect tests/test_package_cache_policies.py::test_link_policy_overrides_global_for_its_cache_only[disallow-over-global-allow]'
         run: >
           python -m pytest
           --cov=conda
