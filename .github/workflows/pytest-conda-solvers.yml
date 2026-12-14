@@ -133,10 +133,14 @@ jobs:
           # Remove the first one here once
           # https://github.com/conda/pytest-conda-solvers/pull/140 is merged, see
           # https://github.com/conda/pytest-conda-solvers/issues/130
-          # The last two cases pin results that change with additional_packages.
+          # The next two cases pin results that change with additional_packages.
+          # Remove the last one once
+          # https://github.com/conda/pytest-conda-solvers/pull/151 is merged:
+          # main has the #266 fix, so its strict rattler xfail fails as XPASS.
           PYTEST_ADDOPTS: >-
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_conda_downgrade_1_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_conda_downgrade_4_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_channel_priority_churn_minimized_2_rattler
+            --deselect pytest_conda_solvers/conda-solver-tests/test_solve_regressions.py::TestSolveRegressionsRun::test_offline_empty_environment_without_cached_repodata
         # same invocation as pytest-conda-solvers' own CI
         run: python -m pytest --pyargs pytest_conda_solvers --conda-solver=${{ env.CONDA_SOLVER }} -vv
