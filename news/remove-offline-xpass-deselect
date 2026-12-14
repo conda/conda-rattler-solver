@@ -1,0 +1,19 @@
+### Enhancements
+
+* <news item>
+
+### Bug fixes
+
+* <news item>
+
+### Deprecations
+
+* <news item>
+
+### Docs
+
+* <news item>
+
+### Other
+
+* Run the offline fresh-cache solver test in CI again, now that conda/pytest-conda-solvers#151 made its rattler xfail non-strict.
