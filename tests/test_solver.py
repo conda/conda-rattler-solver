@@ -372,12 +372,17 @@ def test_update_deps_upgrades_dependencies(
     with tmp_env("app", *args) as prefix:
         _make_noarch_package(channel, "dep", "2.0")
 
-        conda_cli("update", "app", "--update-deps", f"--prefix={prefix}", *args, "--yes")
+        out, _, _ = conda_cli(
+            "update", "app", "--update-deps", f"--prefix={prefix}", *args, "--yes"
+        )
 
         PrefixData._cache_.clear()
         records = PrefixData(prefix)
         assert records.get("app").version == "1.0"
         assert records.get("dep").version == "2.0"
+        # The recursive --update-deps solve runs inside this one without its own output.
+        assert out.count("Collecting package metadata") == 1
+        assert out.count("Solving environment") == 1
 
 
 @pytest.mark.parametrize(

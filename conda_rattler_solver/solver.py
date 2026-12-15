@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 from collections import defaultdict
+from contextlib import nullcontext
 from functools import cache
 from inspect import stack
 from itertools import chain
@@ -41,6 +42,7 @@ from .utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
+    from contextlib import AbstractContextManager
     from typing import Literal
 
     from boltons.setutils import IndexedSet
@@ -68,6 +70,9 @@ CHANNEL_PRIORITY_MAP = {
 class RattlerSolver(Solver):
     MAX_SOLVER_ATTEMPTS_CAP = 10
     _uses_ssc = False
+    # Set on the solve that `--update-deps` runs inside the outer solve, which
+    # already shows the progress and the outdated conda notice.
+    _nested = False
 
     @staticmethod
     @cache
@@ -147,7 +152,7 @@ class RattlerSolver(Solver):
 
         channels = self._collect_channel_list(in_state)
         conda_build_channels = self._collect_channels_subdirs_from_conda_build(seen=set(channels))
-        with get_spinner(
+        with self._spinner(
             self._collect_all_metadata_spinner_message(channels, conda_build_channels),
         ):
             index = self._collect_all_metadata(
@@ -157,7 +162,7 @@ class RattlerSolver(Solver):
                 in_state=in_state,
             )
 
-        with get_spinner(self._solving_loop_spinner_message()):
+        with self._spinner(self._solving_loop_spinner_message()):
             out_state.check_for_pin_conflicts(index)
             # This function will copy and mutate `out_state`
             # Make sure we get the latest copy to return the correct solution below
@@ -180,9 +185,13 @@ class RattlerSolver(Solver):
 
         # Check whether conda can be updated; this is normally done in .solve_for_diff()
         # but we are doing it now so we can reuse in_state and friends
-        self._notify_conda_outdated(None, self.prefix, index, solution)
+        if not self._nested:
+            self._notify_conda_outdated(None, self.prefix, index, solution)
 
         return solution
+
+    def _spinner(self, message: str) -> AbstractContextManager:
+        return nullcontext() if self._nested else get_spinner(message)
 
     # region Metadata collection
 
