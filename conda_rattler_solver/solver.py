@@ -190,9 +190,6 @@ class RattlerSolver(Solver):
 
         return solution
 
-    def _spinner(self, message: str) -> AbstractContextManager:
-        return nullcontext() if self._nested else get_spinner(message)
-
     # region Metadata collection
 
     def _collect_all_metadata_spinner_message(
@@ -286,6 +283,9 @@ class RattlerSolver(Solver):
 
     # endregion
     # region Solve
+
+    def _spinner(self, message: str) -> AbstractContextManager:
+        return nullcontext() if self._nested else get_spinner(message)
 
     def _solving_loop_spinner_message(self) -> str:
         """This shouldn't be our responsibility, but the CLI / app's..."""
