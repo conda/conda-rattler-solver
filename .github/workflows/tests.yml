@@ -178,7 +178,21 @@ jobs:
           --file ..\conda-rattler-solver\dev\requirements.txt
           --file ..\conda-rattler-solver\tests\requirements.txt
           python=${{ matrix.python-version }}
-          "py-rattler==${{ matrix.py-rattler-version }}"
+
+      # CONDA-RATTLER-SOLVER CHANGE
+      - name: Install conda-rattler-solver editable
+        # The local checkout is the conda plugin; install it over the bootstrap
+        # package so the entry point points at this working tree.
+        working-directory: conda-rattler-solver
+        run: conda pypi install --yes -e .
+
+      - name: Install py-rattler ${{ matrix.py-rattler-version }}
+        # No channel build of conda-rattler-solver allows py-rattler 0.30 yet
+        # (conda-forge caps it <0.29.0a0; the canary bootstrap caps it
+        # <0.30.0a0), so install it from PyPI.
+        # This must run after the editable install, which would otherwise pull
+        # the channel's py-rattler 0.29 back in.
+        run: python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
 
       # CONDA-RATTLER-SOLVER CHANGE
       - name: Verify py-rattler version
@@ -367,7 +381,21 @@ jobs:
           --file ../conda-rattler-solver/dev/requirements.txt
           --file ../conda-rattler-solver/tests/requirements.txt
           python=${{ matrix.python-version }}
-          "py-rattler==${{ matrix.py-rattler-version }}"
+
+      # CONDA-RATTLER-SOLVER CHANGE
+      - name: Install conda-rattler-solver editable
+        # The local checkout is the conda plugin; install it over the bootstrap
+        # package so the entry point points at this working tree.
+        working-directory: conda-rattler-solver
+        run: conda pypi install --yes -e .
+
+      - name: Install py-rattler ${{ matrix.py-rattler-version }}
+        # No channel build of conda-rattler-solver allows py-rattler 0.30 yet
+        # (conda-forge caps it <0.29.0a0; the canary bootstrap caps it
+        # <0.30.0a0), so install it from PyPI.
+        # This must run after the editable install, which would otherwise pull
+        # the channel's py-rattler 0.29 back in.
+        run: python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
 
       # CONDA-RATTLER-SOLVER CHANGE
       - name: Verify py-rattler version
@@ -540,7 +568,21 @@ jobs:
           --file ../conda-rattler-solver/dev/requirements.txt
           --file ../conda-rattler-solver/tests/requirements.txt
           python=${{ matrix.python-version }}
-          "py-rattler==${{ matrix.py-rattler-version }}"
+
+      # CONDA-RATTLER-SOLVER CHANGE
+      - name: Install conda-rattler-solver editable
+        # The local checkout is the conda plugin; install it over the bootstrap
+        # package so the entry point points at this working tree.
+        working-directory: conda-rattler-solver
+        run: conda pypi install --yes -e .
+
+      - name: Install py-rattler ${{ matrix.py-rattler-version }}
+        # No channel build of conda-rattler-solver allows py-rattler 0.30 yet
+        # (conda-forge caps it <0.29.0a0; the canary bootstrap caps it
+        # <0.30.0a0), so install it from PyPI.
+        # This must run after the editable install, which would otherwise pull
+        # the channel's py-rattler 0.29 back in.
+        run: python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
 
       # CONDA-RATTLER-SOLVER CHANGE
       - name: Verify py-rattler version
