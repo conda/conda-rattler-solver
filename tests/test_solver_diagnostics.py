@@ -137,6 +137,17 @@ def test_exact_name_diagnostics_avoid_unrelated_record_matches(
             {"atnt_d": ">=2,<3"},
             id="range-label",
         ),
+        pytest.param(
+            "Cannot solve the request because of: The following packages are incompatible "
+            "because they require conflicting versions of numpy\n"
+            "├─ (A) numpy 1.5.* can be installed with any of the following options:\n"
+            "│  └─ numpy 1.5.1\n"
+            "├─ scipy 0.12.0b1 np17py26_0 would require\n"
+            "│  └─ (B) numpy 1.5.* is locked, but another version is required as reported "
+            "above\n",
+            {"numpy": "1.5.*"},
+            id="locked-label",
+        ),
     ),
 )
 def test_problem_labels_are_not_mistaken_for_package_names(diagnostic_state, problems, expected):
