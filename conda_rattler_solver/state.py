@@ -776,7 +776,8 @@ class SolverOutputState:
                 specs_to_remove=specs_to_remove,
                 command=sis._command,
             )
-            # Silence its spinners and the outdated-conda notice, the outer solve already shows them.
+            # Silence its spinners and the outdated-conda notice.
+            # The outer solve already shows them.
             nested_solver._nested = True
             records = nested_solver.solve_final_state(
                 update_modifier=UpdateModifier.UPDATE_SPECS,  # avoid recursion!
