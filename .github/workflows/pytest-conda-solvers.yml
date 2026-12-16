@@ -135,25 +135,18 @@ jobs:
       - name: Run solver tests
         working-directory: pytest-conda-solvers
         env:
-          # Remove the first one here once
-          # https://github.com/conda/pytest-conda-solvers/pull/140 is merged, see
-          # https://github.com/conda/pytest-conda-solvers/issues/130
-          # The next two cases pin results that change with additional_packages.
-          # Remove the last one once
-          # https://github.com/conda/pytest-conda-solvers/pull/151 is merged:
-          # main has the #266 fix, so its strict rattler xfail fails as XPASS.
-          # The B190 deselect goes away with
-          # https://github.com/conda/pytest-conda-solvers/issues/147: the
-          # strict xfail XPASSes for rattler with py-rattler 0.30 and should be
-          # removed upstream instead.
-          # The I004b and B007c deselect goes away with
-          # https://github.com/conda/pytest-conda-solvers/issues/154: the
-          # expected message fragment is stale for py-rattler 0.30.
+          # The deselects below are grouped by the issue that removes them:
+          # - #140, #130: test_conda_downgrade_1_rattler, test_conda_downgrade_4_rattler
+          # - additional_packages change: test_channel_priority_churn_minimized_2_rattler
+          # - #147 (B190): test_channel_qualified_dependency. The strict rattler
+          #   xfail XPASSes with py-rattler 0.30 and should be removed upstream.
+          # - #154 (B007c, I004b): test_unsatisfiable_from_channel_1_3_rattler and
+          #   pinned_1_4_libmamba. The expected message fragments are stale for
+          #   py-rattler 0.30.
           PYTEST_ADDOPTS: >-
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_conda_downgrade_1_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_conda_downgrade_4_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_channel_priority_churn_minimized_2_rattler
-            --deselect pytest_conda_solvers/conda-solver-tests/test_solve_regressions.py::TestSolveRegressionsRun::test_offline_empty_environment_without_cached_repodata
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_channel_qualified_dependency
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_unsatisfiable_from_channel_1_3_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/integration.yaml::pinned_1_4_libmamba
