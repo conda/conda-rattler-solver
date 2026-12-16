@@ -146,7 +146,7 @@ jobs:
           # https://github.com/conda/pytest-conda-solvers/issues/147: the
           # strict xfail XPASSes for rattler with py-rattler 0.30 and should be
           # removed upstream instead.
-          # The I004b deselect goes away with
+          # The I004b and B007c deselect goes away with
           # https://github.com/conda/pytest-conda-solvers/issues/154: the
           # expected message fragment is stale for py-rattler 0.30.
           PYTEST_ADDOPTS: >-
@@ -155,6 +155,7 @@ jobs:
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_channel_priority_churn_minimized_2_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/test_solve_regressions.py::TestSolveRegressionsRun::test_offline_empty_environment_without_cached_repodata
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_channel_qualified_dependency
+            --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_unsatisfiable_from_channel_1_3_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/integration.yaml::pinned_1_4_libmamba
         # same invocation as pytest-conda-solvers' own CI
         run: python -m pytest --pyargs pytest_conda_solvers --conda-solver=${{ env.CONDA_SOLVER }} -vv
