@@ -4,7 +4,7 @@
 
 ### Bug fixes
 
-* Strip the `(A)`, `(B)`, ... node labels that py-rattler 0.30 adds to solver problem trees so unsatisfiable errors are reported instead of raising `InvalidMatchSpec`.
+* Strip the `(A)`, `(B)`, ... node labels that py-rattler 0.30 adds to solver problem trees so unsatisfiable errors are reported instead of raising `InvalidMatchSpec`. (#285)
 
 ### Deprecations
 
@@ -16,4 +16,4 @@
 
 ### Other
 
-* Require py-rattler 0.29 or newer, which provides `SparseRepoData.from_bytes`.
+* Require py-rattler 0.29 or newer, which provides `SparseRepoData.from_bytes`. (#285)
