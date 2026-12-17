@@ -1,0 +1,11 @@
+### Enhancements
+
+* Load shard records with `SparseRepoData.from_bytes` instead of writing temporary repodata JSON files. (#60)
+
+### Bug fixes
+
+### Deprecations
+
+### Docs
+
+### Other

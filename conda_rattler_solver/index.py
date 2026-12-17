@@ -436,25 +436,16 @@ class RattlerIndexHelper:
     def _load_repo_info_from_shards(
         self, channel_data: dict[str, Shards]
     ) -> dict[str, _ChannelRepoInfo]:
-        """
-        Convert a dict[url, Shards] returned by build_repodata_subset into
-        the same dict[noauth_url, _ChannelRepoInfo] format used by _load_channels.
-        Each Shards object is serialised to a temporary repodata JSON file so that
-        rattler.SparseRepoData can consume it without any changes to the rattler API.
-        """
+        """Load the shard subset into native sparse repodata without a temporary file."""
         index = {}
         for url, shards in channel_data.items():
             subdir = Channel.from_url(url).subdir
             repodata = empty_repodata_dict(subdir, base_url=url)
             for (key, section), record in shards.iter_records_v3():
-                if section == "packages":
-                    repodata["packages"][key] = record
-                elif section == "packages.conda":
-                    repodata["packages.conda"][key] = record
+                if section in ("packages", "packages.conda"):
+                    repodata[section][key] = record
                 elif section.startswith("v3."):
-                    # Extract v3 package type (whl, conda, tar.bz2) from section name
-                    v3_type = section[3:]  # Remove "v3." prefix
-                    repodata["v3"][v3_type][key] = record
+                    repodata["v3"][section[3:]][key] = record
             n_packages = (
                 len(repodata["packages"])
                 + len(repodata["packages.conda"])
@@ -470,10 +461,9 @@ class RattlerIndexHelper:
                     "_load_repo_info_from_shards: sample filenames: %s",
                     list(repodata["packages"])[:3] + list(repodata["packages.conda"])[:3],
                 )
-            with NamedTemporaryFile(suffix=".json", delete=False, mode="w") as f:
-                f.write(json_dump(repodata, indent=None, separators=(",", ":")))
-            self._unlink_on_del.append(Path(f.name))
-            info = self._json_to_repo_info(url, f.name)
+            info = self._json_to_repo_info(
+                url, json_dump(repodata, indent=None, separators=(",", ":")).encode()
+            )
             index[info.noauth_url] = info
         return index
 
