@@ -54,10 +54,10 @@ py-rattler = ">=0.29.0,<0.31.0a0"
 
 # Remove this bootstrap pin once a compatible conda-forge release is available.
 [tool.pixi.dependencies.conda-rattler-solver]
-version = "==26.11.0.10+g081766c"
+version = "==26.11.0.32+gd38a620"
 build = "py_0"
 channel = "conda-canary/label/dev"
-sha256 = "e41800999cc5bf4485bdf525ef44879980db05d7620c774d1f4aea5bd5871972"
+sha256 = "57f978fbf956409b93b2aeba2e4a39503df531d68db90f58ca0b3b608bc347a1"
 
 [tool.pixi.feature.self.tasks]
 # Replace the bootstrap package with the local editable install.
