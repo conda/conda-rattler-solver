@@ -748,10 +748,9 @@ class RattlerSolver(Solver):
         for line in problems.splitlines():
             for char in "─│└├":
                 line = line.replace(char, "")
+            line = _PROBLEM_LABEL_RE.sub("", line.strip())
             if line.startswith("Cannot solve the request because of:"):
                 line = line.split(":", 1)[1]
-            else:
-                line = _PROBLEM_LABEL_RE.sub("", line.strip())
             words = line.split()
             if "is locked, but another version is required as reported above" in line:
                 unsatisfiable[words[0]] = matchspec_from_solver_diagnostic(
