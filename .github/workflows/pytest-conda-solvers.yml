@@ -116,12 +116,8 @@ jobs:
           conda pypi install --yes -e conda-rattler-solver
           conda pypi install --yes -e pytest-conda-solvers
 
-      - name: Select py-rattler version
-        # The canary conda-rattler-solver caps py-rattler <0.30, so install it from PyPI
-        # after the editable installs. Remove once a canary build allows 0.30.
-        run: |
-          python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
-          python -c "import rattler; print(rattler.__version__); assert rattler.__version__ == '${{ matrix.py-rattler-version }}'"
+      - name: Verify py-rattler version
+        run: python -c "import rattler; print(rattler.__version__); assert rattler.__version__ == '${{ matrix.py-rattler-version }}'"
 
       - name: Conda Info
         run: python -m conda info --verbose
