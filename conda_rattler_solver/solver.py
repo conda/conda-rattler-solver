@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 from collections import defaultdict
 from functools import cache
@@ -54,6 +55,10 @@ if TYPE_CHECKING:
     from conda.models.records import PackageRecord
 
 log = logging.getLogger(f"conda.{__name__}")
+
+# py-rattler 0.30 tags problem nodes with "(A)", "(B)", ... so later lines can
+# refer back to them with "as reported above". They are not part of the spec.
+_PROBLEM_LABEL_RE = re.compile(r"^\([A-Z]+\)\s+")
 
 CHANNEL_PRIORITY_MAP = {
     ChannelPriority.STRICT: rattler.ChannelPriority.Strict,
@@ -740,7 +745,7 @@ class RattlerSolver(Solver):
         for line in problems.splitlines():
             for char in "─│└├":
                 line = line.replace(char, "")
-            line = line.strip()
+            line = _PROBLEM_LABEL_RE.sub("", line.strip())
             if line.startswith("Cannot solve the request because of:"):
                 line = line.split(":", 1)[1]
             words = line.split()
