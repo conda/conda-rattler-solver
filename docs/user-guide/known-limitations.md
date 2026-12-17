@@ -1,12 +1,12 @@
 # Known limitations and differences
 
 conda-rattler-solver aims to be a drop-in replacement for the `classic` and
-`libmamba` solvers, but it is still in beta and there are some areas where it
-behaves differently. This page lists these known limitations and differences.
+`libmamba` solvers, but there are some areas where it behaves differently. This
+page lists these known limitations and differences.
 
 ```{tip}
 You can always use `--solver=classic` or `--solver=libmamba` to run a single
-operation with another solver, even after setting `rattler` as the default.
+operation with another solver, even though `rattler` is the default.
 ```
 
 ## Features and `track_features`
@@ -17,13 +17,6 @@ depend on packages that select variants through `features`, use the `classic`
 solver for those environments.
 
 ## Channel priority
-
-With `channel_priority: disabled`, `classic` prefers the higher-priority
-channel when the same version is available from several channels.
-conda-rattler-solver may pick a build from a lower-priority channel instead.
-See
-[conda/rattler#2823](https://github.com/conda/rattler/issues/2823). The
-default, `flexible`, and `strict` are not affected.
 
 % TODO: remove the paragraph below when PR #181 (additional_packages, issue
 % #174) is merged. It drops the xfail on the test for this case.

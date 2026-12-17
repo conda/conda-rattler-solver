@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from conda.base.constants import UpdateModifier
 from conda.base.context import context
+from conda.cli.conda_argparse import generate_parser
 from conda.core.prefix_data import PrefixData
 from conda.models.enums import PackageType
 from conda.models.match_spec import MatchSpec
@@ -41,7 +42,10 @@ def test_update_all_includes_python_in_always_update(tmp_path):
     assert "numpy" in state.always_update
 
 
-def test_update_all_emits_installed_version_constraint(tmp_path):
+@pytest.mark.parametrize("subcommand", ["update", "upgrade"])
+def test_update_all_emits_installed_version_constraint(tmp_path, subcommand):
+    # conda passes the spelling the user typed (args.cmd) to the solver
+    args = generate_parser().parse_args([subcommand, "--all"])
     PrefixData(tmp_path)._prefix_records["libmamba"] = PrefixRecord(
         name="libmamba",
         version="2.3.2",
@@ -50,14 +54,15 @@ def test_update_all_emits_installed_version_constraint(tmp_path):
         channel="conda-forge",
         subdir="noarch",
         fn="libmamba-2.3.2-0.conda",
+        url="https://conda.anaconda.org/conda-forge/noarch/libmamba-2.3.2-0.conda",
     )
     in_state = SolverInputState(
         tmp_path,
-        update_modifier=UpdateModifier.UPDATE_ALL,
-        command="update",
+        update_modifier=args.update_modifier,
+        command=args.cmd,
     )
     out_state = SolverOutputState(solver_input_state=in_state)
-    solver = RattlerSolver(tmp_path, channels=("defaults",), command="update")
+    solver = RattlerSolver(tmp_path, channels=("defaults",), command=args.cmd)
 
     collected = solver._collect_specs_main(in_state, out_state)
     specs = [str(spec) for spec in collected["specs"]]
@@ -81,6 +86,7 @@ def test_installed_version_constraint_exclusions(tmp_path):
             channel="conda-forge",
             subdir="noarch",
             fn="libmamba-2.3.2-0.conda",
+            url="https://conda.anaconda.org/conda-forge/noarch/libmamba-2.3.2-0.conda",
             package_type=package_type,
         )
         in_state = SolverInputState(
@@ -116,6 +122,7 @@ def test_update_all_emits_python_constraint_and_update_spec(tmp_path):
         channel="conda-forge",
         subdir="noarch",
         fn="python-3.13.9-0.conda",
+        url="https://conda.anaconda.org/conda-forge/noarch/python-3.13.9-0.conda",
     )
     in_state = SolverInputState(
         tmp_path,
@@ -143,6 +150,7 @@ def test_update_all_emits_python_constraint_and_update_spec(tmp_path):
             channel="conda-forge",
             subdir="noarch",
             fn="python-3.13.14-0.conda",
+            url="https://conda.anaconda.org/conda-forge/noarch/python-3.13.14-0.conda",
         )
     )
     assert not pin.match(
@@ -154,6 +162,7 @@ def test_update_all_emits_python_constraint_and_update_spec(tmp_path):
             channel="conda-forge",
             subdir="noarch",
             fn="python-3.14.0-0.conda",
+            url="https://conda.anaconda.org/conda-forge/noarch/python-3.14.0-0.conda",
         )
     )
 
@@ -168,6 +177,7 @@ def test_explicit_python_request_skips_major_minor_constraint(tmp_path):
         channel="conda-forge",
         subdir="noarch",
         fn="python-3.13.9-0.conda",
+        url="https://conda.anaconda.org/conda-forge/noarch/python-3.13.9-0.conda",
     )
     in_state = SolverInputState(
         tmp_path,

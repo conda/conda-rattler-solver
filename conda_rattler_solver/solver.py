@@ -4,8 +4,10 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 from collections import defaultdict
+from contextlib import nullcontext
 from functools import cache
 from inspect import stack
 from itertools import chain
@@ -41,6 +43,7 @@ from .utils import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
+    from contextlib import AbstractContextManager
     from typing import Literal
 
     from boltons.setutils import IndexedSet
@@ -55,16 +58,26 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(f"conda.{__name__}")
 
+# py-rattler 0.30 tags problem nodes with "(A)", "(B)", ... so later lines can
+# refer back to them with "as reported above". They are not part of the spec.
+_PROBLEM_LABEL_RE = re.compile(r"^\([A-Z]+\)\s+")
+
 CHANNEL_PRIORITY_MAP = {
     ChannelPriority.STRICT: rattler.ChannelPriority.Strict,
     ChannelPriority.FLEXIBLE: rattler.ChannelPriority.Flexible,
-    ChannelPriority.DISABLED: rattler.ChannelPriority.Disabled,
+    # A variant of rattler's `Disabled` channel priority that uses the
+    # channel order to break ties between candidates with the same version
+    # before comparing build numbers.
+    ChannelPriority.DISABLED: rattler.ChannelPriority.VersionFirst,
 }
 
 
 class RattlerSolver(Solver):
     MAX_SOLVER_ATTEMPTS_CAP = 10
     _uses_ssc = False
+    # Set on the solve that `--update-deps` runs inside the outer solve, which
+    # already shows the progress and the outdated conda notice.
+    _nested = False
 
     @staticmethod
     @cache
@@ -144,7 +157,7 @@ class RattlerSolver(Solver):
 
         channels = self._collect_channel_list(in_state)
         conda_build_channels = self._collect_channels_subdirs_from_conda_build(seen=set(channels))
-        with get_spinner(
+        with self._spinner(
             self._collect_all_metadata_spinner_message(channels, conda_build_channels),
         ):
             index = self._collect_all_metadata(
@@ -154,7 +167,7 @@ class RattlerSolver(Solver):
                 in_state=in_state,
             )
 
-        with get_spinner(self._solving_loop_spinner_message()):
+        with self._spinner(self._solving_loop_spinner_message()):
             out_state.check_for_pin_conflicts(index)
             # This function will copy and mutate `out_state`
             # Make sure we get the latest copy to return the correct solution below
@@ -177,7 +190,8 @@ class RattlerSolver(Solver):
 
         # Check whether conda can be updated; this is normally done in .solve_for_diff()
         # but we are doing it now so we can reuse in_state and friends
-        self._notify_conda_outdated(None, self.prefix, index, solution)
+        if not self._nested:
+            self._notify_conda_outdated(None, self.prefix, index, solution)
 
         return solution
 
@@ -275,6 +289,9 @@ class RattlerSolver(Solver):
     # endregion
     # region Solve
 
+    def _spinner(self, message: str) -> AbstractContextManager:
+        return nullcontext() if self._nested else get_spinner(message)
+
     def _solving_loop_spinner_message(self) -> str:
         """This shouldn't be our responsibility, but the CLI / app's..."""
         prefix_name = os.path.basename(self.prefix)
@@ -318,7 +335,6 @@ class RattlerSolver(Solver):
                 neutered=dict(out_state.neutered),
                 conflicts=dict(out_state.conflicts),
                 pins=dict(out_state.pins),
-                installed_without_candidates=set(out_state.installed_without_candidates),
             )
         else:
             # Didn't find a solution after all attempts, let's unfreeze everything
@@ -373,6 +389,8 @@ class RattlerSolver(Solver):
           the installed packages, history or lockfiles).
         - pinned_packages: Records that MUST be present if needed. It will not allow any other
           variant.
+        - additional_packages: Records that should be included in the solve, but should not be
+          preferred. Can be useful to represent packages that are already installed in the prefix.
         - virtual_packages: Details of the system.
         """
         solve_kwargs = {
@@ -381,6 +399,8 @@ class RattlerSolver(Solver):
             "channel_priority": CHANNEL_PRIORITY_MAP[context.channel_priority],
             "strategy": "highest",
             "add_pip_as_python_dependency": context.add_pip_as_python_dependency,
+            # rattler filters every source by format, including the wrappers used for updates
+            "package_format_selection": index._package_format,
         }
         if in_state.is_updating:
             # MatchSpec fields are combined with AND, so a build-number constraint
@@ -391,10 +411,7 @@ class RattlerSolver(Solver):
             solve_kwargs.update(sources=sources, platforms=index._subdirs)
         else:
             solve = rattler.solve_with_sparse_repodata
-            solve_kwargs.update(
-                sparse_repodata=index.solve_sources(sparse=True),
-                package_format_selection=index._package_format,
-            )
+            solve_kwargs.update(sparse_repodata=index.solve_sources(sparse=True))
         if log.isEnabledFor(logging.DEBUG):
             dumped = json.dumps(solve_kwargs, indent=2, default=str, sort_keys=True)
             log.debug("Solver input for attempt %s:\n%s", attempt, dumped)
@@ -614,15 +631,6 @@ class RattlerSolver(Solver):
                 elif action == "lock":
                     locked_packages.append(installed)
 
-        # Add packages marked as missing to the set of locked packages
-        if out_state.installed_without_candidates:
-            already_locked = {record.name for record in locked_packages}
-            for name in out_state.installed_without_candidates:
-                if name in already_locked:
-                    continue
-                if installed := in_state.installed.get(name):
-                    locked_packages.append(installed)
-
         if in_state.is_updating:
             for i, spec in enumerate(specs):
                 spec = MatchSpec(spec)
@@ -646,6 +654,15 @@ class RattlerSolver(Solver):
             ],
             "pinned_packages": [
                 conda_record_to_rattler_record(record) for record in pinned_packages
+            ],
+            "additional_packages": [
+                conda_record_to_rattler_record(record)
+                for record in in_state.installed.values()
+                if all(
+                    not (channel := spec.get_raw_value("channel"))
+                    or MatchSpec(channel=channel).match(record)
+                    for spec in requested_specs.get(record.name, ())
+                )
             ],
         }
 
@@ -740,7 +757,7 @@ class RattlerSolver(Solver):
         for line in problems.splitlines():
             for char in "─│└├":
                 line = line.replace(char, "")
-            line = line.strip()
+            line = _PROBLEM_LABEL_RE.sub("", line.strip())
             if line.startswith("Cannot solve the request because of:"):
                 line = line.split(":", 1)[1]
             words = line.split()
@@ -751,9 +768,6 @@ class RattlerSolver(Solver):
             elif "cannot be installed because there are no viable options" in line:
                 spec = matchspec_from_solver_diagnostic(f"{words[0]} {words[1].rstrip(',')}")
                 unsatisfiable[spec.name] = spec
-                if (installed := in_state.installed.get(spec.name)) and spec.match(installed):
-                    # Repository candidates may all have unavailable dependencies.
-                    out_state.installed_without_candidates.add(spec.name)
             elif "the constraint" in line and "cannot be fulfilled" in line:
                 unsatisfiable[words[2]] = matchspec_from_solver_diagnostic(" ".join(words[2:-3]))
             elif (
@@ -783,7 +797,6 @@ class RattlerSolver(Solver):
                 # A matching installed package can outlive its channel's candidates.
                 if matches_installed:
                     unsatisfiable[spec.name] = spec
-                    out_state.installed_without_candidates.add(spec.name)
                 else:
                     not_found[spec.name] = spec
 

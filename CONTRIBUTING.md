@@ -20,8 +20,8 @@ cd conda-rattler-solver
 
 The tasks expect conda's test data at `../conda/tests/data`. Pixi installs the
 locked dependencies and an editable copy of this repository when you run them.
-The development dependencies bootstrap conda with a compatible solver from
-`conda-canary/label/dev`, then replace it with this checkout for tests and benchmarks.
+The development dependencies install a compatible released solver from
+`conda-forge`, then replace it with this checkout for tests and benchmarks.
 
 ## Tests and formatting
 
@@ -31,7 +31,7 @@ Run tests with Python 3.13:
 pixi run --locked -e test-py313 test
 ```
 
-Choose another Python version with an environment such as `test-py310` or
+Choose another Python version with an environment such as `test-py311` or
 `test-py314`. Run the pre-commit formatters and checks with:
 
 ```shell

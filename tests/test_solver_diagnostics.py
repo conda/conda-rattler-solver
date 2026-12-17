@@ -74,7 +74,6 @@ def test_missing_candidate_diagnostics_preserve_matching(
 
         assert set(out_state.conflicts) == {name}
         assert out_state.conflicts[name].match(in_state.installed["target"])
-        assert out_state.installed_without_candidates == {name}
 
         with pytest.raises(RattlerUnsatisfiableError) as exc_info:
             solver._maybe_raise_for_problems(problems, in_state, out_state)
@@ -85,7 +84,6 @@ def test_missing_candidate_diagnostics_preserve_matching(
         assert exc_info.value.allow_retry is False
         assert len(exc_info.value.packages) == 1
         assert out_state.conflicts == {}
-        assert out_state.installed_without_candidates == set()
 
 
 @pytest.mark.parametrize("diagnostic", DIAGNOSTICS)
@@ -109,8 +107,58 @@ def test_exact_name_diagnostics_avoid_unrelated_record_matches(
         assert compared == []
     else:
         solver._maybe_raise_for_problems(problems, in_state, out_state)
-        assert out_state.installed_without_candidates == {"target"}
         assert compared == ["target"]
+
+
+@pytest.mark.parametrize(
+    "problems,expected",
+    (
+        pytest.param(
+            "Cannot solve the request because of: The following packages are incompatible "
+            "because they require conflicting versions of numpy\n"
+            "├─ (A) numpy 1.5.* can be installed with any of the following options:\n"
+            "│  └─ numpy 1.5.1\n"
+            "├─ scipy 0.12.0b1 np17py26_0 would require\n"
+            "│  └─ numpy 1.7.*, which cannot be installed because there are no viable options:\n",
+            {"numpy": "1.7.*"},
+            id="version-label",
+        ),
+        pytest.param(
+            "Cannot solve the request because of: The following packages are incompatible "
+            "because they require conflicting versions of atnt_d\n"
+            "├─ atnt_c * has the following options:\n"
+            "│  ├─ atnt_c 2.0 would require\n"
+            "│  │  └─ (A) atnt_d >=3,<4, which can be installed with any of the "
+            "following options:\n"
+            "│  │     └─ atnt_d 3.0\n"
+            "│  └─ atnt_c 1.0 would require\n"
+            "│     └─ (B) atnt_d >=2,<3, which cannot be installed because there are no "
+            "viable options:\n",
+            {"atnt_d": ">=2,<3"},
+            id="range-label",
+        ),
+        pytest.param(
+            "Cannot solve the request because of: The following packages are incompatible "
+            "because they require conflicting versions of numpy\n"
+            "├─ (A) numpy 1.5.* can be installed with any of the following options:\n"
+            "│  └─ numpy 1.5.1\n"
+            "├─ scipy 0.12.0b1 np17py26_0 would require\n"
+            "│  └─ (B) numpy 1.5.* is locked, but another version is required as reported "
+            "above\n",
+            {"numpy": "1.5.*"},
+            id="locked-label",
+        ),
+    ),
+)
+def test_problem_labels_are_not_mistaken_for_package_names(diagnostic_state, problems, expected):
+    # py-rattler 0.30 prefixes problem nodes with "(A) ", "(B) ", ... labels.
+    solver, in_state, out_state = diagnostic_state
+
+    solver._maybe_raise_for_problems(problems, in_state, out_state)
+
+    assert set(out_state.conflicts) == set(expected)
+    for name, version in expected.items():
+        assert out_state.conflicts[name].get_raw_value("version") == version
 
 
 @pytest.mark.benchmark
@@ -129,7 +177,6 @@ def test_benchmark_missing_candidate_diagnostics(tmp_path, benchmark, installed_
 
     def setup():
         out_state.conflicts.clear()
-        out_state.installed_without_candidates.clear()
         return (problems, in_state, out_state), {}
 
     benchmark.pedantic(
@@ -141,4 +188,3 @@ def test_benchmark_missing_candidate_diagnostics(tmp_path, benchmark, installed_
     )
 
     assert set(out_state.conflicts) == set(names)
-    assert out_state.installed_without_candidates == set(names)

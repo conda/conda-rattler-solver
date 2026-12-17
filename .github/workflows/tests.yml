@@ -88,37 +88,37 @@ jobs:
             default-channel: 'conda-forge'
             test-type: conda-rattler-solver
             test-group: 1
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: windows-latest
             python-version: '3.11'
             default-channel: 'conda-forge'
             test-type: integration
             test-group: 1
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: windows-latest
             python-version: '3.11'
             default-channel: 'conda-forge'
             test-type: integration
             test-group: 2
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: windows-latest
             python-version: '3.11'
             default-channel: 'conda-forge'
             test-type: integration
             test-group: 3
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: windows-latest
             python-version: '3.13'
             default-channel: 'conda-forge'
             test-type: unit
             test-group: 1
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: windows-latest
             python-version: '3.13'
             default-channel: 'conda-forge'
             test-type: unit
             test-group: 2
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
     env:
       ErrorActionPreference: Stop  # powershell exit immediately on error
       PYTEST_MARKER: ${{ matrix.test-type == 'unit' && 'not integration and not benchmark' || 'integration and not benchmark' }}
@@ -180,13 +180,14 @@ jobs:
           python=${{ matrix.python-version }}
 
       # CONDA-RATTLER-SOLVER CHANGE
-      - name: Install conda-rattler-solver
-        run: python -m pip install -e conda-rattler-solver/ --no-deps
+      - name: Install py-rattler ${{ matrix.py-rattler-version }}
+        # The canary conda-rattler-solver caps py-rattler <0.30, so conda can't install 0.30 yet.
+        # Remove this step once a canary build allows 0.30.
+        run: python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
 
-      - name: Select py-rattler version
-        run: |
-          python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
-          python -c "import rattler; print(rattler.__version__); assert rattler.__version__ == '${{ matrix.py-rattler-version }}'"
+      # CONDA-RATTLER-SOLVER CHANGE
+      - name: Verify py-rattler version
+        run: python -c "import rattler; print(rattler.__version__); assert rattler.__version__ == '${{ matrix.py-rattler-version }}'"
       #/ CONDA-RATTLER-SOLVER CHANGE
 
       - name: Conda Info
@@ -221,6 +222,8 @@ jobs:
         # keep the test directories shorter
         working-directory: conda  # CONDA-RATTLER-SOLVER CHANGE
         if: ${{ matrix.test-type != 'conda-rattler-solver' }}  # CONDA-RATTLER-SOLVER CHANGE
+        env:
+          PYTHONPATH: ${{ github.workspace }}/conda-rattler-solver  # CONDA-RATTLER-SOLVER CHANGE
         run: >
           python -m pytest
           --cov=conda
@@ -238,8 +241,9 @@ jobs:
         working-directory: conda-rattler-solver
         if: ${{ matrix.test-type == 'conda-rattler-solver' }}
         shell: bash -el {0}
+        env:
+          PYTHONPATH: ${{ github.workspace }}/conda-rattler-solver${{ runner.os == 'Windows' && ';' || ':' }}${{ github.workspace }}/conda
         run: |
-          python -m pip install -e ../conda/ --no-deps
           python -m conda init --all
           . $CONDA_PREFIX/etc/profile.d/conda.sh
           python -m pytest -vv -m "not slow and not benchmark" --reruns=${{ env.PYTEST_RERUN_FAILURES }} --reruns-delay=${{ env.PYTEST_RERUN_FAILURES_DELAY }} --durations=16
@@ -285,37 +289,37 @@ jobs:
             default-channel: 'conda-forge'
             test-type: conda-rattler-solver
             test-group: 1
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: ubuntu-latest # linux-64
             python-version: '3.11'
             default-channel: 'conda-forge'
             test-type: integration
             test-group: 1
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: ubuntu-latest # linux-64
             python-version: '3.11'
             default-channel: 'conda-forge'
             test-type: integration
             test-group: 2
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: ubuntu-latest # linux-64
             python-version: '3.11'
             default-channel: 'conda-forge'
             test-type: integration
             test-group: 3
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: ubuntu-24.04-arm # linux-aarch64
             python-version: '3.13'
             default-channel: 'conda-forge'
             test-type: unit
             test-group: 1
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: ubuntu-24.04-arm # linux-aarch64
             python-version: '3.13'
             default-channel: 'conda-forge'
             test-type: unit
             test-group: 2
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
     env:
       PYTEST_MARKER: ${{ matrix.test-type == 'unit' && 'not integration and not benchmark' || 'integration and not benchmark' }}
       PYTEST_SPLITS: ${{ matrix.test-type == 'unit' && '2' || '3' }}
@@ -370,13 +374,23 @@ jobs:
           python=${{ matrix.python-version }}
 
       # CONDA-RATTLER-SOLVER CHANGE
-      - name: Install conda-rattler-solver
-        run: python -m pip install -e conda-rattler-solver/ --no-deps
+      - name: Install conda-rattler-solver editable
+        # The local checkout is the conda plugin; install it over the bootstrap
+        # package so the entry point points at this working tree.
+        working-directory: conda-rattler-solver
+        run: conda pypi install --yes -e .
 
-      - name: Select py-rattler version
-        run: |
-          python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
-          python -c "import rattler; print(rattler.__version__); assert rattler.__version__ == '${{ matrix.py-rattler-version }}'"
+      - name: Install py-rattler ${{ matrix.py-rattler-version }}
+        # No channel build of conda-rattler-solver allows py-rattler 0.30 yet
+        # (conda-forge caps it <0.29.0a0; the canary bootstrap caps it
+        # <0.30.0a0), so install it from PyPI.
+        # This must run after the editable install, which would otherwise pull
+        # the channel's py-rattler 0.29 back in.
+        run: python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
+
+      # CONDA-RATTLER-SOLVER CHANGE
+      - name: Verify py-rattler version
+        run: python -c "import rattler; print(rattler.__version__); assert rattler.__version__ == '${{ matrix.py-rattler-version }}'"
       #/ CONDA-RATTLER-SOLVER CHANGE
 
       - name: Conda Info
@@ -390,11 +404,17 @@ jobs:
 
       - name: Setup Shells
         if: matrix.test-type == 'integration'
-        run: sudo apt update && sudo apt install ash csh fish tcsh xonsh zsh
+        run: sudo apt update && sudo apt install csh fish tcsh xonsh zsh
 
       - name: Run Tests
         working-directory: conda  # CONDA-RATTLER-SOLVER CHANGE
         if: ${{ matrix.test-type != 'conda-rattler-solver' }}  # CONDA-RATTLER-SOLVER CHANGE
+        env:
+          PYTHONPATH: ${{ github.workspace }}/conda-rattler-solver  # CONDA-RATTLER-SOLVER CHANGE
+          # CONDA-RATTLER-SOLVER CHANGE: conda-build sets CONDA_ALLOW_SOFTLINKS=false
+          # on import, which overrides this test's condarc. Remove once
+          # https://github.com/conda/conda/issues/17103 is fixed.
+          PYTEST_ADDOPTS: '--deselect tests/test_package_cache_policies.py::test_link_policy_overrides_global_for_its_cache_only[disallow-over-global-allow]'
         run: python -m pytest
           --cov=conda
           --durations-path=durations/${{ runner.os }}.json
@@ -409,8 +429,9 @@ jobs:
       - name: Run conda-rattler-solver Tests
         working-directory: conda-rattler-solver
         if: ${{ matrix.test-type == 'conda-rattler-solver' }}
+        env:
+          PYTHONPATH: ${{ github.workspace }}/conda-rattler-solver${{ runner.os == 'Windows' && ';' || ':' }}${{ github.workspace }}/conda
         run: |
-          python -m pip install -e ../conda/ --no-deps
           python -m conda init --all
           . $CONDA_PREFIX/etc/profile.d/conda.sh
           python -m pytest -vv -m "not slow and not benchmark" --reruns=${{ env.PYTEST_RERUN_FAILURES }} --reruns-delay ${{ env.PYTEST_RERUN_FAILURES_DELAY }} --durations=16
@@ -454,37 +475,37 @@ jobs:
             default-channel: 'conda-forge'
             test-type: conda-rattler-solver
             test-group: 1
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: macos-latest # osx-arm64
             python-version: '3.11'
             default-channel: 'conda-forge'
             test-type: integration
             test-group: 1
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: macos-latest # osx-arm64
             python-version: '3.11'
             default-channel: 'conda-forge'
             test-type: integration
             test-group: 2
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: macos-latest # osx-arm64
             python-version: '3.11'
             default-channel: 'conda-forge'
             test-type: integration
             test-group: 3
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: macos-latest # osx-arm64
-            python-version: '3.14'
+            python-version: '3.15'
             default-channel: 'conda-forge'
             test-type: unit
             test-group: 1
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
           - runs-on: macos-latest # osx-arm64
-            python-version: '3.14'
+            python-version: '3.15'
             default-channel: 'conda-forge'
             test-type: unit
             test-group: 2
-            py-rattler-version: '0.28.1'
+            py-rattler-version: '0.30.2'
     env:
       PYTEST_MARKER: ${{ matrix.test-type == 'unit' && 'not integration and not benchmark' || 'integration and not benchmark' }}
       PYTEST_SPLITS: ${{ matrix.test-type == 'unit' && '2' || '3' }}
@@ -540,13 +561,23 @@ jobs:
           python=${{ matrix.python-version }}
 
       # CONDA-RATTLER-SOLVER CHANGE
-      - name: Install conda-rattler-solver
-        run: python -m pip install -e conda-rattler-solver/ --no-deps
+      - name: Install conda-rattler-solver editable
+        # The local checkout is the conda plugin; install it over the bootstrap
+        # package so the entry point points at this working tree.
+        working-directory: conda-rattler-solver
+        run: conda pypi install --yes -e .
 
-      - name: Select py-rattler version
-        run: |
-          python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
-          python -c "import rattler; print(rattler.__version__); assert rattler.__version__ == '${{ matrix.py-rattler-version }}'"
+      - name: Install py-rattler ${{ matrix.py-rattler-version }}
+        # No channel build of conda-rattler-solver allows py-rattler 0.30 yet
+        # (conda-forge caps it <0.29.0a0; the canary bootstrap caps it
+        # <0.30.0a0), so install it from PyPI.
+        # This must run after the editable install, which would otherwise pull
+        # the channel's py-rattler 0.29 back in.
+        run: python -m pip install --no-deps "py-rattler==${{ matrix.py-rattler-version }}"
+
+      # CONDA-RATTLER-SOLVER CHANGE
+      - name: Verify py-rattler version
+        run: python -c "import rattler; print(rattler.__version__); assert rattler.__version__ == '${{ matrix.py-rattler-version }}'"
       #/ CONDA-RATTLER-SOLVER CHANGE
 
       - name: Conda Info
@@ -566,6 +597,12 @@ jobs:
       - name: Run Tests
         working-directory: conda  # CONDA-RATTLER-SOLVER CHANGE
         if: ${{ matrix.test-type != 'conda-rattler-solver' }}  # CONDA-RATTLER-SOLVER CHANGE
+        env:
+          PYTHONPATH: ${{ github.workspace }}/conda-rattler-solver  # CONDA-RATTLER-SOLVER CHANGE
+          # CONDA-RATTLER-SOLVER CHANGE: conda-build sets CONDA_ALLOW_SOFTLINKS=false
+          # on import, which overrides this test's condarc. Remove once
+          # https://github.com/conda/conda/issues/17103 is fixed.
+          PYTEST_ADDOPTS: '--deselect tests/test_package_cache_policies.py::test_link_policy_overrides_global_for_its_cache_only[disallow-over-global-allow]'
         run: >
           python -m pytest
           --cov=conda
@@ -581,8 +618,9 @@ jobs:
       - name: Run conda-rattler-solver Tests
         working-directory: conda-rattler-solver
         if: ${{ matrix.test-type == 'conda-rattler-solver' }}
+        env:
+          PYTHONPATH: ${{ github.workspace }}/conda-rattler-solver${{ runner.os == 'Windows' && ';' || ':' }}${{ github.workspace }}/conda
         run: |
-          python -m pip install -e ../conda/ --no-deps
           python -m conda init --all
           . $CONDA_PREFIX/etc/profile.d/conda.sh
           python -m pytest -vv -m "not slow and not benchmark" --reruns=${{ env.PYTEST_RERUN_FAILURES }} --reruns-delay ${{ env.PYTEST_RERUN_FAILURES_DELAY }} --durations=16

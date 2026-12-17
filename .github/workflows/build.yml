@@ -11,8 +11,8 @@ on:
   # Build canaries immediately on push to release branches (*.x).
   push:
     branches:
-      - '[0-9].*.x'  # e.g., 4.14.x
-      - '[0-9][0-9].*.x'  # e.g., 23.3.x
+      - '[0-9].*.x' # e.g., 4.14.x
+      - '[0-9][0-9].*.x' # e.g., 23.3.x
 
   # Build canaries on demand
   workflow_dispatch:
@@ -145,7 +145,7 @@ jobs:
           Path(environ["GITHUB_ENV"]).write_text("\n".join(f"{name}={value}" for name, value in envs.items()))
 
       - name: Create & Upload
-        uses: conda/actions/canary-release@8153f7f73472ac36d654d5111be19abaecc48cc6 # v26.10.0
+        uses: conda/actions/canary-release@b7c0b60bd19b5f2b45d1c451cab97d3489f717eb # v26.12.1
         env:
           _CONDA_BUILD_ISOLATED_ACTIVATION: 1
         with:
@@ -153,8 +153,10 @@ jobs:
           subdir: ${{ matrix.subdir }}
           base-architecture: ${{ matrix.subdir == 'win-arm64' && 'x64' || '' }}
           # template-files-if
+          # template-files-if
           conda-build-arguments: >-
             --override-channels -c conda-forge -c conda-canary/label/dev
+          # template-files-endif
           anaconda-org-channel: conda-canary
           anaconda-org-label: ${{ env.ANACONDA_ORG_LABEL }}
           anaconda-org-token: ${{ secrets.ANACONDA_ORG_CONDA_CANARY_TOKEN }}

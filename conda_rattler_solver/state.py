@@ -219,7 +219,8 @@ class SolverInputState:
             "force_reinstall", force_reinstall
         )
         self._prune = prune
-        self._command = command
+        # conda passes the subcommand as typed, so ``upgrade`` arrives unaliased
+        self._command = "update" if command == "upgrade" else command
 
         # special cases
         self._do_not_remove = MappingProxyType(
@@ -356,7 +357,7 @@ class SolverInputState:
     @property
     def is_updating(self) -> bool:
         """
-        True if the used subcommand was ``update``.
+        True if the used subcommand was ``update`` (or its ``upgrade`` alias).
         """
         return self._command == "update"
 
@@ -475,11 +476,6 @@ class SolverOutputState:
         blank mapping.
     pins
         Packages that ended up being pinned. Mostly used for reporting and debugging. Deprecated.
-    installed_without_candidates
-        Names of installed packages that the solver reported as having no candidates in the
-        current index (e.g. their channel was dropped). Solvers can use this to make sure
-        those installed records stay available in the candidate pool. If not provided, the
-        default value is a blank set.
 
     Notes
     -----
@@ -513,7 +509,6 @@ class SolverOutputState:
         neutered: dict[str, MatchSpec] | None = None,
         conflicts: dict[str, MatchSpec] | None = None,
         pins: dict[str, MatchSpec] | None = None,
-        installed_without_candidates: set[str] | None = None,
     ):
         self.solver_input_state: SolverInputState = solver_input_state
         self.records: dict[str, PackageRecord] = records or dict(solver_input_state.installed)
@@ -521,9 +516,6 @@ class SolverOutputState:
         self.neutered: dict[str, MatchSpec] = neutered or {}
         self.conflicts: dict[str, MatchSpec] = conflicts or {}
         self.pins: dict[str, MatchSpec] = pins or {}
-        self.installed_without_candidates: set[str] = (
-            set(installed_without_candidates) if installed_without_candidates else set()
-        )
 
     @property
     def current_solution(self) -> IndexedSet[PackageRecord]:
@@ -773,25 +765,27 @@ class SolverOutputState:
                 specs_to_add = list(new_specs.values())
                 specs_to_remove = ()
 
-            with context._override("quiet", False):
-                # Create a new solver instance to perform a 2nd solve with deps added We do it
-                # like this to avoid overwriting state accidentally. Instead, we will import
-                # the needed state bits manually.
-                records = solver.__class__(
-                    prefix=solver.prefix,
-                    channels=solver.channels,
-                    subdirs=solver.subdirs,
-                    specs_to_add=specs_to_add,
-                    specs_to_remove=specs_to_remove,
-                    command=sis._command,
-                ).solve_final_state(
-                    update_modifier=UpdateModifier.UPDATE_SPECS,  # avoid recursion!
-                    deps_modifier=sis._deps_modifier,
-                    ignore_pinned=sis.ignore_pinned,
-                    force_remove=sis.force_remove,
-                    prune=sis.prune,
-                )
-                records = {record.name: record for record in records}
+            # Create a new solver instance to perform a 2nd solve with deps added We do it
+            # like this to avoid overwriting state accidentally. Instead, we will import
+            # the needed state bits manually.
+            nested_solver = solver.__class__(
+                prefix=solver.prefix,
+                channels=solver.channels,
+                subdirs=solver.subdirs,
+                specs_to_add=specs_to_add,
+                specs_to_remove=specs_to_remove,
+                command=sis._command,
+            )
+            # Silence its spinners and the outdated-conda notice; the outer solve shows them.
+            nested_solver._nested = True
+            records = nested_solver.solve_final_state(
+                update_modifier=UpdateModifier.UPDATE_SPECS,  # avoid recursion!
+                deps_modifier=sis._deps_modifier,
+                ignore_pinned=sis.ignore_pinned,
+                force_remove=sis.force_remove,
+                prune=sis.prune,
+            )
+            records = {record.name: record for record in records}
 
             self.records.clear()
             self.records.update(records)
