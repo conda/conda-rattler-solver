@@ -454,6 +454,16 @@ def test_conda_floor_allows_explicit_version_downgrade(tmp_path, monkeypatch):
     assert "conda >=26.11.0" not in {str(spec) for spec in collected["constraints"]}
 
 
+def test_conda_floor_allows_versioned_conda_pin(tmp_path, monkeypatch):
+    """A versioned pin is an explicit version request, like classic's conda rule."""
+    (tmp_path / "conda-meta").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "conda-meta" / "pinned").write_text("conda <26.11\n")
+
+    collected, _ = _conda_floor_collected(tmp_path, monkeypatch)
+
+    assert "conda >=26.11.0" not in {str(spec) for spec in collected["constraints"]}
+
+
 def test_conda_floor_does_not_apply_outside_running_prefix(tmp_path):
     PrefixData(tmp_path)._prefix_records["conda"] = _record("conda", "26.11.0")
     in_state = SolverInputState(tmp_path, command="install")

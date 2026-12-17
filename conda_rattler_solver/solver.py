@@ -528,9 +528,11 @@ class RattlerSolver(Solver):
                 constraints.append(f"python {pyver}.*")
 
             protect_conda = name == "conda" and in_state.is_conda_prefix and installed
+            # An explicit version request or a versioned pin overrides the floor
             conda_floor = protect_conda and not any(
                 (version := spec.get_raw_value("version")) and version != "*"
-                for spec in requested or ()
+                for spec in (*(requested or ()), pinned)
+                if spec
             )
             if conda_floor:
                 constraints.append(MatchSpec(name="conda", version=f">={installed.version}"))

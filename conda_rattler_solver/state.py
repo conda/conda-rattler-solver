@@ -295,7 +295,7 @@ class SolverInputState:
         """
         Merged lists of packages that should always be updated, depending on the flags, including:
         - aggressive_updates
-        - conda if auto_update_conda is true and we are on the base env
+        - conda if auto_update_conda is true and we are in the running conda prefix
         - almost all packages if update_all is true
         - etc
         """

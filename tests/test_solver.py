@@ -119,16 +119,19 @@ def _make_noarch_package(
     repodata_path.write_text(json.dumps(repodata))
 
 
-def test_conda_downgrade_is_allowed_with_explicit_version(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
+def _conda_prefix_with_older_channel_conda(
+    tmp_path: Path, monkeypatch: MonkeyPatch, installed_version: str = "26.11.0"
+) -> tuple[Path, Path]:
+    """A local channel with conda 26.10.0 and a prefix running a newer conda."""
     channel = tmp_path / "channel"
     _make_noarch_package(channel, "conda", "26.10.0")
+    _make_noarch_package(channel, "fzf", "1.0")
+    _make_noarch_package(channel, "fzf", "2.0", depends=("conda <26.11.0",))
     prefix = tmp_path / "env"
-    filename = "conda-26.11.0-0.tar.bz2"
+    filename = f"conda-{installed_version}-0.tar.bz2"
     PrefixData(prefix)._prefix_records["conda"] = PrefixRecord(
         name="conda",
-        version="26.11.0",
+        version=installed_version,
         build="0",
         build_number=0,
         channel="https://removed.example.invalid/noarch",
@@ -140,17 +143,56 @@ def test_conda_downgrade_is_allowed_with_explicit_version(
         "conda_rattler_solver.state.paths_equal",
         lambda prefix_path, other: Path(prefix_path) == prefix and other == context.conda_prefix,
     )
+    return channel, prefix
+
+
+@pytest.mark.parametrize("command", ["install", "update"])
+def test_conda_downgrade_is_allowed_with_explicit_version(
+    tmp_path: Path, monkeypatch: MonkeyPatch, command: str
+) -> None:
+    channel, prefix = _conda_prefix_with_older_channel_conda(tmp_path, monkeypatch)
 
     solver = Solver(
         prefix=prefix,
         channels=[Channel(channel.as_uri())],
         subdirs=("noarch",),
         specs_to_add=["conda=26.10.0"],
-        command="install",
+        command=command,
     )
     records = {record.name: record for record in solver.solve_final_state()}
 
     assert records["conda"].version == "26.10.0"
+
+
+@pytest.mark.parametrize("installed_version", ["26.11.0", "26.10.0.92+g3980f4d35"])
+@pytest.mark.parametrize(
+    "command,update_modifier",
+    [("install", UpdateModifier.UPDATE_SPECS), ("update", UpdateModifier.UPDATE_ALL)],
+)
+def test_conda_is_not_downgraded_implicitly(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    installed_version: str,
+    command: str,
+    update_modifier: UpdateModifier,
+) -> None:
+    """The installed conda stays even when the channel only has an older one (#274)."""
+    channel, prefix = _conda_prefix_with_older_channel_conda(
+        tmp_path, monkeypatch, installed_version
+    )
+
+    solver = Solver(
+        prefix=prefix,
+        channels=[Channel(channel.as_uri())],
+        subdirs=("noarch",),
+        specs_to_add=["fzf"] if command == "install" else [],
+        command=command,
+    )
+    records = {
+        record.name: record for record in solver.solve_final_state(update_modifier=update_modifier)
+    }
+
+    assert records["conda"].version == installed_version
 
 
 class TestRattlerSolver(SolverTests):
