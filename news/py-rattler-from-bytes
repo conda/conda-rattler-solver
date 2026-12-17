@@ -4,7 +4,7 @@
 
 ### Bug fixes
 
-* Strip the `(A)`, `(B)`, ... node labels that py-rattler 0.30 adds to solver problem trees so unsatisfiable errors are reported instead of raising `InvalidMatchSpec`. (#285)
+* <news item>
 
 ### Deprecations
 
