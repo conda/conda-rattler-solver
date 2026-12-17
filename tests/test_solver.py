@@ -119,6 +119,40 @@ def _make_noarch_package(
     repodata_path.write_text(json.dumps(repodata))
 
 
+def test_conda_downgrade_is_allowed_with_explicit_version(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    channel = tmp_path / "channel"
+    _make_noarch_package(channel, "conda", "26.10.0")
+    prefix = tmp_path / "env"
+    filename = "conda-26.11.0-0.tar.bz2"
+    PrefixData(prefix)._prefix_records["conda"] = PrefixRecord(
+        name="conda",
+        version="26.11.0",
+        build="0",
+        build_number=0,
+        channel="https://removed.example.invalid/noarch",
+        subdir="noarch",
+        fn=filename,
+        url=f"https://removed.example.invalid/noarch/{filename}",
+    )
+    monkeypatch.setattr(
+        "conda_rattler_solver.state.paths_equal",
+        lambda prefix_path, other: Path(prefix_path) == prefix and other == context.conda_prefix,
+    )
+
+    solver = Solver(
+        prefix=prefix,
+        channels=[Channel(channel.as_uri())],
+        subdirs=("noarch",),
+        specs_to_add=["conda=26.10.0"],
+        command="install",
+    )
+    records = {record.name: record for record in solver.solve_final_state()}
+
+    assert records["conda"].version == "26.10.0"
+
+
 class TestRattlerSolver(SolverTests):
     @property
     def solver_class(self) -> type[Solver]:

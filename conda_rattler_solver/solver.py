@@ -527,6 +527,14 @@ class RattlerSolver(Solver):
                 pyver = ".".join(installed.version.split(".")[:2])
                 constraints.append(f"python {pyver}.*")
 
+            protect_conda = name == "conda" and in_state.is_conda_prefix and installed
+            conda_floor = protect_conda and not any(
+                (version := spec.get_raw_value("version")) and version != "*"
+                for spec in requested or ()
+            )
+            if conda_floor:
+                constraints.append(MatchSpec(name="conda", version=f">={installed.version}"))
+
             # Prevent downgrades during updates, unless a previous attempt reported this
             # package as conflicting (e.g. switching channels may require an older version)
             if (
@@ -534,6 +542,7 @@ class RattlerSolver(Solver):
                 and installed
                 and not installed.is_unmanageable
                 and not conflicting
+                and not protect_conda
             ):
                 constraints.append(MatchSpec(name=name, version=f">={installed.version}"))
 
@@ -545,7 +554,8 @@ class RattlerSolver(Solver):
                     # with --update-all, all packages will be requested, but sometimes
                     # an update needs to drop a dependency. If there are conflicts
                     # and the dep was not in history, we do NOT add it
-                    pass
+                    if conda_floor:
+                        specs.append(name)
                 else:
                     specs.append(name)
             # These specs are "implicit"; the solver logic massages them for better UX
