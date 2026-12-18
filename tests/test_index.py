@@ -619,7 +619,8 @@ def test_exclude_newer_prefers_indexed_timestamp(tmp_path: Path):
     index = RattlerIndexHelper(
         channels=(Channel(str(tmp_path)),),
         subdirs=("noarch",),
-        exclude_newer_policy=ExcludeNewerPolicy(global_cutoff=NOW - DAY),
+        # A package override keeps filtering in Python; a lone global cutoff goes to rattler.
+        exclude_newer_policy=ExcludeNewerPolicy.from_values("", {"foo": "1d"}, now=NOW),
     )
 
     assert {record.version for record in index.search("foo")} == {"1.0", "3.0"}
@@ -933,7 +934,7 @@ def test_exclude_newer_filters_sharded_v3_records():
     index = RattlerIndexHelper(
         channels=(),
         subdirs=("noarch",),
-        exclude_newer_policy=ExcludeNewerPolicy(global_cutoff=NOW - DAY),
+        exclude_newer_policy=ExcludeNewerPolicy.from_values("", {"foo": "1d"}, now=NOW),
     )
 
     info = next(iter(index._load_repo_info_from_shards({url: shards}).values()))

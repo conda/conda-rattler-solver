@@ -8,6 +8,7 @@ import random
 import shutil
 import sys
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from string import hexdigits
@@ -154,8 +155,15 @@ class RattlerIndexHelper:
         self._repodata_fn = repodata_fn
         self.in_state = in_state
         self.build_repodata_subset = build_repodata_subset
-        self.exclude_newer_policy = (
+        self.exclude_newer_policy = policy = (
             ExcludeNewerPolicy() if exclude_newer_policy is None else exclude_newer_policy
+        )
+        # Overrides need conda's matching in Python; rattler applies a lone global cutoff.
+        self._filter_exclude_newer = policy.has_channel_overrides or policy.has_package_overrides
+        self.exclude_newer_cutoff = (
+            datetime.fromtimestamp(policy.global_cutoff, tz=UTC)
+            if policy.has_global_cutoff and not self._filter_exclude_newer
+            else None
         )
 
         self._plan = self._plan_channels()
@@ -312,7 +320,7 @@ class RattlerIndexHelper:
         # (e.g. 'channel::package') match records cleanly; download credentials
         # are restored when converting the selected records (see to_conda_record).
         rattler_channel = rattler.Channel(noauth_url.rsplit("/", 1)[0])
-        if self.exclude_newer_policy.active:
+        if self._filter_exclude_newer:
             # Parse only when filtering; otherwise rattler reads the cache file lazily.
             raw = json_source if isinstance(json_source, bytes) else Path(json_source).read_bytes()
             repodata = json.loads(raw)
@@ -461,7 +469,7 @@ class RattlerIndexHelper:
                     repodata[section][key] = record
                 elif section.startswith("v3."):
                     repodata["v3"][section[3:]][key] = record
-            if self.exclude_newer_policy.active:
+            if self._filter_exclude_newer:
                 self._apply_exclude_newer(repodata, url)
             repo = rattler.SparseRepoData.from_bytes(
                 rattler.Channel(noauth_url.rsplit("/", 1)[0]),
@@ -554,9 +562,8 @@ class RattlerIndexHelper:
                 record: PackageCacheRecord
                 if record.subdir not in self._subdirs:
                     continue
-                if (
-                    self.exclude_newer_policy.active
-                    and not self.exclude_newer_policy.should_include(record)
+                if self._filter_exclude_newer and not self.exclude_newer_policy.should_include(
+                    record
                 ):
                     continue
                 record_data = dict(record.dump())
