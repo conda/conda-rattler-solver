@@ -836,6 +836,70 @@ def test_exclude_newer_channel_selectors_match_package_urls(
     assert {record.name.source for record in records} == kept
 
 
+@pytest.mark.benchmark
+@pytest.mark.parametrize(
+    ("policy", "kept"),
+    [
+        pytest.param(ExcludeNewerPolicy(), 20_000, id="none"),
+        # rattler applies a global cutoff during the solve, so loading keeps every record.
+        pytest.param(ExcludeNewerPolicy.from_values("1d", {}, now=NOW), 20_000, id="global"),
+        pytest.param(
+            ExcludeNewerPolicy.from_values(
+                "",
+                {},
+                channel_settings=(
+                    {"channel": "https://example.test/conda", "exclude_newer": "1d"},
+                ),
+                now=NOW,
+            ),
+            10_000,
+            id="channel",
+        ),
+        pytest.param(
+            ExcludeNewerPolicy.from_values(
+                "",
+                {},
+                channel_settings=(
+                    {"channel": "https://example.test/conda/*/pkg-1*", "exclude_newer": "1d"},
+                ),
+                now=NOW,
+            ),
+            15_000,
+            id="url-glob",
+        ),
+    ],
+)
+def test_exclude_newer_repodata_load_benchmark(
+    benchmark: BenchmarkFixture,
+    tmp_path: Path,
+    policy: ExcludeNewerPolicy,
+    kept: int,
+):
+    """Load 20,000 records, every other one newer than the cutoff, under each policy shape."""
+    repodata = {
+        "info": {"subdir": "linux-64"},
+        "packages": {
+            f"pkg-{i:05}-1.0-0.tar.bz2": {
+                "name": f"pkg-{i:05}",
+                "version": "1.0",
+                "build": "0",
+                "build_number": 0,
+                "depends": [],
+                "timestamp": int((NOW - (60 if i % 2 else 2 * DAY)) * 1000),
+            }
+            for i in range(20_000)
+        },
+        "packages.conda": {},
+    }
+    json_path = tmp_path / "repodata.json"
+    json_path.write_text(json.dumps(repodata))
+    index = RattlerIndexHelper(channels=(), subdirs=("linux-64",), exclude_newer_policy=policy)
+
+    info = benchmark(index._json_to_repo_info, "https://example.test/conda/linux-64", json_path)
+
+    assert info.repo.record_count(rattler.PackageFormatSelection.ALL) == kept
+
+
 def test_exclude_newer_filters_offline_cache_by_original_channel(tmp_path: Path):
     packages_dir = tmp_path / "pkgs"
     packages_dir.mkdir()
