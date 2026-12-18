@@ -195,6 +195,71 @@ def test_conda_is_not_downgraded_implicitly(
     assert records["conda"].version == installed_version
 
 
+def _remove_plug_from_running_conda(
+    tmp_path: Path, monkeypatch: MonkeyPatch, history: bool = True, pin: str = ""
+) -> Solver:
+    """Remove plug from a prefix running conda 26.11.0, which depends on plug."""
+    channel = tmp_path / "channel"
+    _make_noarch_package(channel, "conda", "26.10.0")
+    _make_noarch_package(channel, "plug", "1.0")
+    prefix = tmp_path / "env"
+    (prefix / "conda-meta").mkdir(parents=True)
+    if history:
+        (prefix / "conda-meta" / "history").write_text(
+            "==> 2026-01-01 00:00:00 <==\n# cmd: conda install conda\n# update specs: ['conda']\n"
+        )
+    if pin:
+        (prefix / "conda-meta" / "pinned").write_text(f"{pin}\n")
+    for name, version, depends in (("conda", "26.11.0", ["plug"]), ("plug", "1.0", [])):
+        filename = f"{name}-{version}-0.tar.bz2"
+        PrefixData(prefix)._prefix_records[name] = PrefixRecord(
+            name=name,
+            version=version,
+            build="0",
+            build_number=0,
+            depends=depends,
+            channel="https://removed.example.invalid/noarch",
+            subdir="noarch",
+            fn=filename,
+            url=f"https://removed.example.invalid/noarch/{filename}",
+        )
+    monkeypatch.setattr(
+        "conda_rattler_solver.state.paths_equal",
+        lambda prefix_path, other: Path(prefix_path) == prefix and other == context.conda_prefix,
+    )
+    return Solver(
+        prefix=prefix,
+        channels=[Channel(channel.as_uri())],
+        subdirs=("noarch",),
+        specs_to_remove=["plug"],
+        command="remove",
+    )
+
+
+@pytest.mark.parametrize("history", [True, False])
+def test_remove_keeps_running_conda(
+    tmp_path: Path, monkeypatch: MonkeyPatch, history: bool
+) -> None:
+    """Removing a dependency of the running conda fails instead of dropping it (#288)."""
+    solver = _remove_plug_from_running_conda(tmp_path, monkeypatch, history)
+
+    with pytest.raises(RattlerUnsatisfiableError):
+        solver.solve_final_state()
+
+
+@pytest.mark.parametrize("history", [True, False])
+def test_remove_follows_pin_that_rejects_running_conda(
+    tmp_path: Path, monkeypatch: MonkeyPatch, history: bool
+) -> None:
+    solver = _remove_plug_from_running_conda(
+        tmp_path, monkeypatch, history=history, pin="conda <26.11"
+    )
+
+    records = {record.name: record.version for record in solver.solve_final_state()}
+
+    assert records == {"conda": "26.10.0"}
+
+
 class TestRattlerSolver(SolverTests):
     @property
     def solver_class(self) -> type[Solver]:

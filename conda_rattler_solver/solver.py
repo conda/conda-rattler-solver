@@ -724,6 +724,12 @@ class RattlerSolver(Solver):
                     pinned_packages.append(installed)
                 else:
                     constraints.append(pinned)
+            if name == "conda" and installed and in_state.is_conda_prefix:
+                # Keep the running conda installed; a pin that rejects its version may move it
+                if pinned and pinned.version and not pinned.version.match(installed.version):
+                    specs.append(name)
+                else:
+                    specs.append(MatchSpec(name="conda", version=f">={installed.version}"))
             if installed:
                 if name in in_state.aggressive_updates:
                     specs.append(name)
