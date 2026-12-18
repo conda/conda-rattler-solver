@@ -192,9 +192,8 @@ class SolverInputState:
         self._aggressive_updates = MappingProxyType(
             {spec.name: spec for spec in context.aggressive_update_packages}
         )
-        self._auto_update_conda = context.auto_update_conda and paths_equal(
-            self.prefix, context.root_prefix
-        )
+        self._is_conda_prefix = paths_equal(self.prefix, context.conda_prefix)
+        self._auto_update_conda = context.auto_update_conda and self.is_conda_prefix
 
         virtual = Index().system_packages
         self._virtual = {record.name: record for record in virtual}
@@ -230,6 +229,11 @@ class SolverInputState:
     def _default_to_context_if_null(self, name, value, context=context) -> Any:
         "Obtain default value from the context if value is set to NULL; otherwise leave as is"
         return getattr(context, name) if value is NULL else self._ENUM_STR_MAP.get(value, value)
+
+    @property
+    def is_conda_prefix(self) -> bool:
+        """Whether the target prefix contains the running conda executable."""
+        return self._is_conda_prefix
 
     @property
     def prefix_data(self) -> PrefixData:
@@ -291,7 +295,7 @@ class SolverInputState:
         """
         Merged lists of packages that should always be updated, depending on the flags, including:
         - aggressive_updates
-        - conda if auto_update_conda is true and we are on the base env
+        - conda if auto_update_conda is true and we are in the running conda prefix
         - almost all packages if update_all is true
         - etc
         """

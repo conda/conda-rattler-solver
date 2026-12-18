@@ -1,0 +1,19 @@
+### Enhancements
+
+* <news item>
+
+### Bug fixes
+
+* Prevent implicit `conda` requests and update-all solves from downgrading `conda` below the installed version in the running conda prefix. `auto_update_conda` now also keys off the running conda prefix instead of the root prefix. (#274 via #287)
+
+### Deprecations
+
+* <news item>
+
+### Docs
+
+* <news item>
+
+### Other
+
+* <news item>

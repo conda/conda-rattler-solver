@@ -240,14 +240,37 @@ def test_rebuilt_outputs_reuse_record_specs(tmp_path, monkeypatch):
     assert tuple(conversions) == first_conversions
 
 
-def test_auto_update_policy_is_captured_before_first_read(tmp_path):
-    with context._override("_root_prefix", str(tmp_path)):
+def test_auto_update_policy_is_captured_before_first_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "conda_rattler_solver.state.paths_equal",
+        lambda prefix, other: prefix == tmp_path and other == context.conda_prefix,
+    )
+    with context._override("auto_update_conda", True):
+        first = SolverInputState(tmp_path)
+    with context._override("auto_update_conda", False):
+        second = SolverInputState(tmp_path)
+    assert "conda" in first.always_update
+    assert "conda" not in second.always_update
+
+
+def test_auto_update_conda_only_applies_to_running_conda_prefix(tmp_path, monkeypatch):
+    conda_prefix = tmp_path / "conda"
+    root_prefix = tmp_path / "root"
+
+    def paths_equal(prefix, other):
+        return prefix == conda_prefix and other == context.conda_prefix
+
+    monkeypatch.setattr("conda_rattler_solver.state.paths_equal", paths_equal)
+
+    with context._override("_root_prefix", str(root_prefix)):
         with context._override("auto_update_conda", True):
-            first = SolverInputState(tmp_path)
-        with context._override("auto_update_conda", False):
-            second = SolverInputState(tmp_path)
-            assert "conda" in first.always_update
-            assert "conda" not in second.always_update
+            running = SolverInputState(conda_prefix)
+            root = SolverInputState(root_prefix)
+
+    assert running.is_conda_prefix
+    assert "conda" in running.always_update
+    assert not root.is_conda_prefix
+    assert "conda" not in root.always_update
 
 
 def _write_history(prefix, specs):
@@ -375,6 +398,119 @@ def test_cached_inputs_do_not_freeze_output_records_or_history(tmp_path):
     assert state.installed["alpha"] is original
     assert "beta" not in state.requested
     assert output.specs == initial_specs
+
+
+def _conda_floor_collected(
+    tmp_path,
+    monkeypatch,
+    requested=(),
+    command="install",
+    update_modifier=UpdateModifier.UPDATE_SPECS,
+    installed_version="26.11.0",
+):
+    monkeypatch.setattr(
+        "conda_rattler_solver.state.paths_equal",
+        lambda prefix, other: prefix == tmp_path and other == context.conda_prefix,
+    )
+    PrefixData(tmp_path)._prefix_records["conda"] = _record("conda", installed_version)
+    in_state = SolverInputState(
+        tmp_path,
+        requested=requested,
+        update_modifier=update_modifier,
+        command=command,
+    )
+    out_state = SolverOutputState(solver_input_state=in_state)
+    solver = RattlerSolver(
+        tmp_path,
+        channels=("defaults",),
+        specs_to_add=requested,
+        command=command,
+    )
+    return solver._collect_specs_main(in_state, out_state), out_state
+
+
+@pytest.mark.parametrize("auto_update_conda", [True, False])
+def test_conda_floor_applies_without_explicit_request(tmp_path, monkeypatch, auto_update_conda):
+    with context._override("auto_update_conda", auto_update_conda):
+        collected, _ = _conda_floor_collected(tmp_path, monkeypatch)
+
+    assert "conda >=26.11.0" in {str(spec) for spec in collected["constraints"]}
+
+
+@pytest.mark.parametrize("requested", [("conda",), (MatchSpec(name="conda", build="build0"),)])
+def test_conda_floor_applies_to_name_only_and_build_only_requests(
+    tmp_path, monkeypatch, requested
+):
+    collected, _ = _conda_floor_collected(tmp_path, monkeypatch, requested)
+
+    assert "conda >=26.11.0" in {str(spec) for spec in collected["constraints"]}
+
+
+def test_conda_floor_allows_explicit_version_downgrade(tmp_path, monkeypatch):
+    collected, _ = _conda_floor_collected(
+        tmp_path, monkeypatch, ("conda=26.10.0",), command="update"
+    )
+
+    assert "conda >=26.11.0" not in {str(spec) for spec in collected["constraints"]}
+
+
+def test_conda_floor_allows_versioned_conda_pin(tmp_path, monkeypatch):
+    """A pin that rejects the installed conda overrides the floor."""
+    (tmp_path / "conda-meta").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "conda-meta" / "pinned").write_text("conda <26.11\n")
+
+    collected, _ = _conda_floor_collected(tmp_path, monkeypatch)
+
+    assert "conda >=26.11.0" not in {str(spec) for spec in collected["constraints"]}
+
+
+@pytest.mark.parametrize("pin", ["conda >=26", "conda 26.*"])
+def test_conda_floor_applies_with_pin_that_allows_installed(tmp_path, monkeypatch, pin):
+    """A pin that still allows the installed conda keeps the floor."""
+    (tmp_path / "conda-meta").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "conda-meta" / "pinned").write_text(f"{pin}\n")
+
+    collected, _ = _conda_floor_collected(tmp_path, monkeypatch)
+
+    assert "conda >=26.11.0" in {str(spec) for spec in collected["constraints"]}
+
+
+def test_conda_floor_does_not_apply_outside_running_prefix(tmp_path):
+    PrefixData(tmp_path)._prefix_records["conda"] = _record("conda", "26.11.0")
+    in_state = SolverInputState(tmp_path, command="install")
+    out_state = SolverOutputState(solver_input_state=in_state)
+    solver = RattlerSolver(tmp_path, channels=("defaults",), command="install")
+
+    collected = solver._collect_specs_main(in_state, out_state)
+
+    assert "conda >=26.11.0" not in {str(spec) for spec in collected["constraints"]}
+
+
+def test_conda_floor_survives_update_all_conflict(tmp_path, monkeypatch):
+    _, out_state = _conda_floor_collected(
+        tmp_path,
+        monkeypatch,
+        command="update",
+        update_modifier=UpdateModifier.UPDATE_ALL,
+    )
+    out_state.conflicts["conda"] = MatchSpec("conda")
+
+    in_state = out_state.solver_input_state
+    solver = RattlerSolver(tmp_path, channels=("defaults",), command="update")
+    retry = solver._collect_specs_main(in_state, out_state)
+
+    assert "conda >=26.11.0" in {str(spec) for spec in retry["constraints"]}
+    assert "conda" in {str(spec) for spec in retry["specs"]}
+
+
+def test_conda_floor_handles_local_version_suffix(tmp_path, monkeypatch):
+    collected, _ = _conda_floor_collected(
+        tmp_path,
+        monkeypatch,
+        installed_version="26.10.0.92+g3980f4d35",
+    )
+
+    assert "conda >=26.10.0.92+g3980f4d35" in {str(spec) for spec in collected["constraints"]}
 
 
 def test_cached_inputs_do_not_freeze_retry_conflicts(tmp_path):
