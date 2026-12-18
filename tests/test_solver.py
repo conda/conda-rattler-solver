@@ -247,10 +247,13 @@ def test_remove_keeps_running_conda(
         solver.solve_final_state()
 
 
+@pytest.mark.parametrize("history", [True, False])
 def test_remove_follows_pin_that_rejects_running_conda(
-    tmp_path: Path, monkeypatch: MonkeyPatch
+    tmp_path: Path, monkeypatch: MonkeyPatch, history: bool
 ) -> None:
-    solver = _remove_plug_from_running_conda(tmp_path, monkeypatch, pin="conda <26.11")
+    solver = _remove_plug_from_running_conda(
+        tmp_path, monkeypatch, history=history, pin="conda <26.11"
+    )
 
     records = {record.name: record.version for record in solver.solve_final_state()}
 
