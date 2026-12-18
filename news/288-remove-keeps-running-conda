@@ -4,7 +4,7 @@
 
 ### Bug fixes
 
-* Stop `conda remove` from removing or downgrading `conda` in the running conda prefix when the removed package is one of its dependencies. The solve now fails with an error instead, unless a pin asks for an older `conda`. (#288)
+* Stop `conda remove` from removing or downgrading `conda` in the running conda prefix when the removed package is one of its dependencies. The solve now fails with an error instead, unless a pin asks for an older `conda`. (#288 via #289)
 
 ### Deprecations
 
