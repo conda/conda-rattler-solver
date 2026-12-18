@@ -455,13 +455,24 @@ def test_conda_floor_allows_explicit_version_downgrade(tmp_path, monkeypatch):
 
 
 def test_conda_floor_allows_versioned_conda_pin(tmp_path, monkeypatch):
-    """A versioned pin is an explicit version request, like classic's conda rule."""
+    """A pin that rejects the installed conda overrides the floor."""
     (tmp_path / "conda-meta").mkdir(parents=True, exist_ok=True)
     (tmp_path / "conda-meta" / "pinned").write_text("conda <26.11\n")
 
     collected, _ = _conda_floor_collected(tmp_path, monkeypatch)
 
     assert "conda >=26.11.0" not in {str(spec) for spec in collected["constraints"]}
+
+
+@pytest.mark.parametrize("pin", ["conda >=26", "conda 26.*"])
+def test_conda_floor_applies_with_pin_that_allows_installed(tmp_path, monkeypatch, pin):
+    """A pin that still allows the installed conda keeps the floor."""
+    (tmp_path / "conda-meta").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "conda-meta" / "pinned").write_text(f"{pin}\n")
+
+    collected, _ = _conda_floor_collected(tmp_path, monkeypatch)
+
+    assert "conda >=26.11.0" in {str(spec) for spec in collected["constraints"]}
 
 
 def test_conda_floor_does_not_apply_outside_running_prefix(tmp_path):
