@@ -66,6 +66,8 @@ def rattler_record_to_conda_record(
         timestamp = int(timestamp.timestamp() * 1000)
     else:
         timestamp = 0
+    if indexed_timestamp := record.indexed_timestamp:
+        indexed_timestamp = int(indexed_timestamp.timestamp() * 1000)
 
     if record.noarch.none:
         noarch = None
@@ -122,6 +124,7 @@ def rattler_record_to_conda_record(
         license_family=record.license_family,
         # package_type=record.package_type,
         timestamp=timestamp,
+        indexed_timestamp=indexed_timestamp,
         # date=record.date,
         size=record.size or 0,
         python_site_packages_path=record.python_site_packages_path,
@@ -177,6 +180,10 @@ def conda_record_to_rattler_record(record: PackageRecord) -> rattler.RepoDataRec
         track_features=list(record.get("track_features") or ()),
         timestamp=timestamp,
     )
+    if seconds := record.get("indexed_timestamp"):
+        package_record.indexed_timestamp = datetime.datetime.fromtimestamp(
+            seconds, tz=datetime.UTC
+        )
     file_name, url = record.fn, record.url
     if record.subdir == "pypi":
         # Pip metadata has no conda archive. Restore the original record after solving.
