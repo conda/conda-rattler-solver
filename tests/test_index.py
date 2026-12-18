@@ -784,6 +784,57 @@ def test_exclude_newer_filters_all_repodata_groups(
     }
 
 
+@pytest.mark.parametrize(
+    ("selector", "kept"),
+    [
+        ("https://example.test/conda/*/numpy-*", {"scipy", "wheel"}),
+        ("https://files.example.test/packages", {"numpy", "scipy"}),
+        ("https://example.test/conda", set()),
+    ],
+)
+def test_exclude_newer_channel_selectors_match_package_urls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    selector: str,
+    kept: set[str],
+):
+    """URL globs and a package's own download URL select single packages."""
+
+    def record(name: str) -> dict:
+        return {
+            "name": name,
+            "version": "1.0",
+            "build": "0",
+            "build_number": 0,
+            "depends": [],
+            "timestamp": int((NOW - 60) * 1000),
+        }
+
+    wheel_url = "https://files.example.test/packages/wheel-1.0-py3-none-any.whl"
+    repodata = {
+        "info": {"subdir": "linux-64"},
+        "packages": {f"{name}-1.0-0.tar.bz2": record(name) for name in ("numpy", "scipy")},
+        "packages.conda": {},
+        "v3": {"whl": {"wheel-1.0-0": {**record("wheel"), "url": wheel_url}}},
+    }
+    json_path = tmp_path / "repodata.json"
+    json_path.write_text(json.dumps(repodata))
+    monkeypatch.setattr(RattlerIndexHelper, "_fetch_channel", lambda self, url: (url, json_path))
+    policy = ExcludeNewerPolicy.from_values(
+        "", {}, channel_settings=({"channel": selector, "exclude_newer": "1d"},), now=NOW
+    )
+    index = RattlerIndexHelper(
+        channels=("https://example.test/conda",),
+        subdirs=("linux-64",),
+        exclude_newer_policy=policy,
+    )
+    records = index.get_info("https://example.test/conda/linux-64").repo.load_all_records(
+        rattler.PackageFormatSelection.ALL
+    )
+
+    assert {record.name.source for record in records} == kept
+
+
 def test_exclude_newer_filters_offline_cache_by_original_channel(tmp_path: Path):
     packages_dir = tmp_path / "pkgs"
     packages_dir.mkdir()

@@ -481,17 +481,36 @@ class RattlerIndexHelper:
 
     def _apply_exclude_newer(self, repodata: dict, url: str) -> None:
         """Drop the records the exclude-newer policy rejects, in place."""
+        policy = self.exclude_newer_policy
+        # Matching a channel override parses a Channel per record URL (~30us each).
+        # Records without their own URL share this file's channel, so plain selectors
+        # resolve once; URL globs and per-record URLs still need the full check.
+        per_file = None
+        if not any(cutoff.selector.url_pattern for cutoff in policy.channel_cutoffs):
+            per_file = replace(
+                policy,
+                global_cutoff=policy._cutoff_for_record({"channel": url}),
+                channel_cutoffs=(),
+            )
         base_url = url.rstrip("/")
         groups = [(repodata, "packages"), (repodata, "packages.conda")]
         groups += [(repodata["v3"], extension) for extension in repodata.get("v3", {})]
         for parent, group_name in groups:
             kept = {}
             for key, record in parent.get(group_name, {}).items():
-                filename = record.get("fn") or key
-                package_url = record.get("url") or f"{base_url}/{filename}"
-                if self.exclude_newer_policy.should_include(
-                    {**record, "channel": url, "fn": filename, "url": package_url}
-                ):
+                if per_file is not None and "url" not in record:
+                    included = per_file.should_include(record)
+                else:
+                    filename = record.get("fn") or key
+                    included = policy.should_include(
+                        {
+                            **record,
+                            "channel": url,
+                            "fn": filename,
+                            "url": record.get("url") or f"{base_url}/{filename}",
+                        }
+                    )
+                if included:
                     kept[key] = record
             parent[group_name] = kept
 
