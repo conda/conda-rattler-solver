@@ -36,6 +36,27 @@ class _FakeIndex:
         return self._newer_records
 
 
+def test_installed_record_keeps_indexed_timestamp() -> None:
+    installed = PackageRecord(
+        name="foo",
+        version="1.0",
+        build="0",
+        build_number=0,
+        subdir="noarch",
+        fn="foo-1.0-0.conda",
+        url="https://example.test/conda/noarch/foo-1.0-0.conda",
+        channel="https://example.test/conda/noarch",
+        indexed_timestamp=1_700_000_030_000,
+    )
+
+    converted = utils_module.rattler_record_to_conda_record(
+        utils_module.conda_record_to_rattler_record(installed)
+    )
+
+    assert converted.indexed_timestamp == 1_700_000_030
+    assert converted.dump()["indexed_timestamp"] == 1_700_000_030_000
+
+
 class _FakePrefixData:
     """Stand-in for conda.core.prefix_data.PrefixData"""
 

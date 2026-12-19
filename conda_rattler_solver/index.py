@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import os
 import random
 import shutil
 import sys
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from string import hexdigits
@@ -19,6 +21,7 @@ from conda.base.context import context
 from conda.common.io import DummyExecutor, ThreadLimitedThreadPoolExecutor
 from conda.common.serialize.json import dumps as json_dump
 from conda.common.url import path_to_url, remove_auth, split_anaconda_token
+from conda.core.exclude_newer import ExcludeNewerPolicy
 from conda.core.package_cache_data import PackageCacheData
 from conda.core.subdir_data import SubdirData
 from conda.models.channel import Channel, MultiChannel
@@ -143,6 +146,7 @@ class RattlerIndexHelper:
         pkgs_dirs: PathsType = (),
         in_state: SolverInputState | None = None,
         build_repodata_subset: BuildRepodataSubset | None = None,
+        exclude_newer_policy: ExcludeNewerPolicy | None = None,
     ):
         self._unlink_on_del: list[Path] = []
 
@@ -151,6 +155,16 @@ class RattlerIndexHelper:
         self._repodata_fn = repodata_fn
         self.in_state = in_state
         self.build_repodata_subset = build_repodata_subset
+        self.exclude_newer_policy = policy = (
+            ExcludeNewerPolicy() if exclude_newer_policy is None else exclude_newer_policy
+        )
+        # Overrides need conda's matching in Python; rattler applies a lone global cutoff.
+        self._filter_exclude_newer = policy.has_channel_overrides or policy.has_package_overrides
+        self.exclude_newer_cutoff = (
+            datetime.fromtimestamp(policy.global_cutoff, tz=UTC)
+            if policy.has_global_cutoff and not self._filter_exclude_newer
+            else None
+        )
 
         self._plan = self._plan_channels()
         self._channel_urls = tuple(
@@ -191,6 +205,7 @@ class RattlerIndexHelper:
                 if repo_info.noauth_url == new_repo_info.noauth_url:
                     repo_info.repo.close()
                     repo_info.repo = new_repo_info.repo
+                    repo_info.local_json = new_repo_info.local_json
                     break
 
     def solve_sources(
@@ -305,6 +320,12 @@ class RattlerIndexHelper:
         # (e.g. 'channel::package') match records cleanly; download credentials
         # are restored when converting the selected records (see to_conda_record).
         rattler_channel = rattler.Channel(noauth_url.rsplit("/", 1)[0])
+        if self._filter_exclude_newer:
+            # Parse only when filtering; otherwise rattler reads the cache file lazily.
+            raw = json_source if isinstance(json_source, bytes) else Path(json_source).read_bytes()
+            repodata = json.loads(raw)
+            self._apply_exclude_newer(repodata, url)
+            json_source = json_dump(repodata, indent=None, separators=(",", ":")).encode()
         if isinstance(json_source, bytes):
             repo = rattler.SparseRepoData.from_bytes(rattler_channel, channel.subdir, json_source)
             local_json = None
@@ -448,6 +469,8 @@ class RattlerIndexHelper:
                     repodata[section][key] = record
                 elif section.startswith("v3."):
                     repodata["v3"][section[3:]][key] = record
+            if self._filter_exclude_newer:
+                self._apply_exclude_newer(repodata, url)
             repo = rattler.SparseRepoData.from_bytes(
                 rattler.Channel(noauth_url.rsplit("/", 1)[0]),
                 subdir,
@@ -463,6 +486,41 @@ class RattlerIndexHelper:
                 package_format=self._package_format,
             )
         return index
+
+    def _apply_exclude_newer(self, repodata: dict, url: str) -> None:
+        """Drop the records the exclude-newer policy rejects, in place."""
+        policy = self.exclude_newer_policy
+        # Matching a channel override parses a Channel per record URL (~30us each).
+        # Records without their own URL share this file's channel, so plain selectors
+        # resolve once; URL globs and per-record URLs still need the full check.
+        per_file = None
+        if not any(cutoff.selector.url_pattern for cutoff in policy.channel_cutoffs):
+            per_file = replace(
+                policy,
+                global_cutoff=policy._cutoff_for_record({"channel": url}),
+                channel_cutoffs=(),
+            )
+        base_url = url.rstrip("/")
+        groups = [(repodata, "packages"), (repodata, "packages.conda")]
+        groups += [(repodata["v3"], extension) for extension in repodata.get("v3", {})]
+        for parent, group_name in groups:
+            kept = {}
+            for key, record in parent.get(group_name, {}).items():
+                if per_file is not None and "url" not in record:
+                    included = per_file.should_include(record)
+                else:
+                    filename = record.get("fn") or key
+                    included = policy.should_include(
+                        {
+                            **record,
+                            "channel": url,
+                            "fn": filename,
+                            "url": record.get("url") or f"{base_url}/{filename}",
+                        }
+                    )
+                if included:
+                    kept[key] = record
+            parent[group_name] = kept
 
     def _load_channels(self, urls: Iterable[str]) -> dict[str, _ChannelRepoInfo]:
         # Prefer sharded repodata loading if enabled and the solver provided the callable
@@ -503,6 +561,10 @@ class RattlerIndexHelper:
             for record in package_cache_data.values():
                 record: PackageCacheRecord
                 if record.subdir not in self._subdirs:
+                    continue
+                if self._filter_exclude_newer and not self.exclude_newer_policy.should_include(
+                    record
+                ):
                     continue
                 record_data = dict(record.dump())
                 for field in (

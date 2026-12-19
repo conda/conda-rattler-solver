@@ -78,6 +78,9 @@ class RattlerSolver(Solver):
     # Set on the solve that `--update-deps` runs inside the outer solve, which
     # already shows the progress and the outdated conda notice.
     _nested = False
+    supports_exclude_newer_global = True
+    supports_exclude_newer_channel = True
+    supports_exclude_newer_package = True
 
     @staticmethod
     @cache
@@ -281,6 +284,7 @@ class RattlerSolver(Solver):
             pkgs_dirs=context.pkgs_dirs if context.offline else (),
             in_state=in_state,
             build_repodata_subset=self._build_repodata_subset,
+            exclude_newer_policy=self.exclude_newer_policy,
         )
         for channel in conda_build_channels:
             index.reload_channel(channel)
@@ -412,6 +416,18 @@ class RattlerSolver(Solver):
         else:
             solve = rattler.solve_with_sparse_repodata
             solve_kwargs.update(sparse_repodata=index.solve_sources(sparse=True))
+        cleared = {}
+        if (cutoff := index.exclude_newer_cutoff) is not None:
+            # Same rules as conda: indexed time, then build time; records without either stay.
+            solve_kwargs.update(exclude_newer=cutoff, timestamp_policy="allow-missing")
+            # rattler also drops installed records past the cutoff; conda only checks new links.
+            for key in ("locked_packages", "pinned_packages", "additional_packages"):
+                for record in solve_kwargs.get(key, ()):
+                    if (timestamp := record.indexed_timestamp or record.timestamp) and (
+                        timestamp > cutoff
+                    ):
+                        cleared[record.url] = (record.indexed_timestamp, record.timestamp)
+                        record.indexed_timestamp = record.timestamp = None
         if log.isEnabledFor(logging.DEBUG):
             dumped = json.dumps(solve_kwargs, indent=2, default=str, sort_keys=True)
             log.debug("Solver input for attempt %s:\n%s", attempt, dumped)
@@ -422,6 +438,10 @@ class RattlerSolver(Solver):
             return exc
         else:
             out_state.conflicts.clear()
+            # Exported records are linked as-is, so give kept installed ones their times back.
+            for record in solution:
+                if times := cleared.get(record.url):
+                    record.indexed_timestamp, record.timestamp = times
             return solution
 
     def _collect_specs(
