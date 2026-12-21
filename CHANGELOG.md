@@ -7,6 +7,56 @@ All notable changes to this project will be documented in this file.
 
 [//]: # (current developments)
 
+## 26.12.0 (2026-12-21)
+
+### Enhancements
+
+* Map conda's disabled channel priority to rattler's `VersionFirst` mode instead of `Disabled`. The highest version still wins regardless of the channel, and a tie between candidates with the same version now goes to the higher-priority channel before build numbers are compared, matching the `classic` and `libmamba` solvers. (#252)
+* Load shard records directly into rattler without writing temporary repodata JSON files. (#60 via #222)
+
+### Bug fixes
+
+* Keep `track_features` and `timestamp` arguments on installed records passed to rattler. (#249)
+* Convert the legacy `features` tuple of installed records to the string rattler expects. (#249)
+* Use py-rattler solve api `additional_packages` to represent packages that are already in the environment. (#174 via #259)
+* Fix creation of empty environments offline when no repodata is cached. (#266 via #267)
+* Fix `conda remove` failing when no channels are configured. Installed packages are now passed to the solver as candidates, so they are still selectable when no repodata provides them. (#273 via #295)
+* Prevent implicit `conda` requests and update-all solves from downgrading `conda` below the installed version in the running conda prefix. `auto_update_conda` now also keys off the running conda prefix instead of the root prefix. (#274 via #287)
+* Treat `conda upgrade` like `conda update` so that it no longer downgrades installed packages. (#276 via #277)
+* Stop the recursive solve that `--update-deps` runs from printing its own metadata and solving progress and a second outdated conda notice. (#281)
+* Strip the `(A)`, `(B)`, ... node labels that `py-rattler` 0.30 adds to solver problem trees so unsatisfiable errors are reported instead of raising `InvalidMatchSpec`. (#282)
+* Stop `conda remove` from removing `conda` from the running conda prefix, or downgrading it when the removed package is one of its dependencies. The solve now fails with an error instead. A pin that asks for an older `conda` can still downgrade it. (#288 via #289)
+
+### Deprecations
+
+* Drop support for Python 3.10. Python 3.11 is now the minimum supported version. (#208 via #210)
+
+### Docs
+
+* Remove disabled channel priority from the "Known limitations and differences" documentation. (#252)
+
+### Other
+
+* Update solver regression tests for Windows ARM64, including Python downgrades,
+  package history, pins, and noarch package reinstallation. (#210)
+* Add python 3.15 to the build/test matrix (#244)
+* Pass the package format selection to update solves, which py-rattler 0.29 needs to keep wheel records. (#251)
+* Allow `py-rattler` 0.29. (#255)
+* Allow `py-rattler` 0.30. (#282)
+* Replace temporary py-rattler editable install on CI with newer canary build. (#283 via #286)
+* Require `py-rattler` 0.29.0 (#248).
+
+### Contributors
+
+* @agriyakhetarpal
+* @conda-bot
+* @danyeaw
+* @dependabot[bot]
+* @jezdez
+* @pre-commit-ci[bot] made their first contribution in <https://github.com/conda/conda-rattler-solver/pull/257>
+* @soapy1
+
+
 ## 26.11.0 (2026-11-12)
 
 ### Enhancements
