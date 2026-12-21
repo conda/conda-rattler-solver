@@ -266,7 +266,11 @@ def test_remove_without_channels(
     monkeypatch: MonkeyPatch,
     conda_cli: CondaCLIFixture,
 ) -> None:
-    """An installed aggressive-update dependency is still a candidate on remove (#273)."""
+    """Installed dependencies stay candidates on remove with no channels (#273).
+
+    Covers both an aggressive-update dependency (openssl) and a locked,
+    non-aggressive dependency (libfoo), which are kept from installed records only.
+    """
     channel = tmp_path / "channel"
     _make_noarch_package(channel, "openssl", "1.0")
     _make_noarch_package(channel, "libfoo", "1.0")
@@ -304,10 +308,10 @@ def test_remove_without_channels(
     )
 
     result = json.loads(out)
-    assert result["actions"].get("UNLINK", []) and {
-        pkg["name"] for pkg in result["actions"]["UNLINK"]
-    } == {"numpy"}
+    unlinked = {pkg["name"] for pkg in result["actions"].get("UNLINK", [])}
+    assert unlinked == {"numpy"}
     assert not result["actions"].get("LINK")
+    assert package_is_installed(prefix, "libfoo")
 
 
 class TestRattlerSolver(SolverTests):
