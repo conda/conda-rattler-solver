@@ -269,7 +269,8 @@ def test_remove_without_channels(
     """An installed aggressive-update dependency is still a candidate on remove (#273)."""
     channel = tmp_path / "channel"
     _make_noarch_package(channel, "openssl", "1.0")
-    _make_noarch_package(channel, "app", "1.0", depends=("openssl",))
+    _make_noarch_package(channel, "libfoo", "1.0")
+    _make_noarch_package(channel, "app", "1.0", depends=("openssl", "libfoo"))
     _make_noarch_package(channel, "numpy", "1.0")
     prefix = tmp_path / "env"
     condarc = tmp_path / ".condarc"
@@ -303,7 +304,9 @@ def test_remove_without_channels(
     )
 
     result = json.loads(out)
-    assert {pkg["name"] for pkg in result["actions"]["UNLINK"]} == {"numpy"}
+    assert result["actions"].get("UNLINK", []) and {
+        pkg["name"] for pkg in result["actions"]["UNLINK"]
+    } == {"numpy"}
     assert not result["actions"].get("LINK")
 
 
