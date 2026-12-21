@@ -20,6 +20,8 @@
   github: jezdez
   num_commits: 18
   first_commit: 2025-10-20 04:49:07
+  alternate_emails:
+  - 1610+jezdez@users.noreply.github.com
 - name: conda-bot
   email: 18747875+conda-bot@users.noreply.github.com
   github: conda-bot
