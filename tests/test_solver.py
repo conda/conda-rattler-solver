@@ -260,6 +260,60 @@ def test_remove_follows_pin_that_rejects_running_conda(
     assert records == {"conda": "26.10.0"}
 
 
+@pytest.mark.usefixtures("reset_conda_context", "temp_package_cache")
+def test_remove_without_channels(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    conda_cli: CondaCLIFixture,
+) -> None:
+    """Installed dependencies stay candidates on remove with no channels (#273).
+
+    Covers both an aggressive-update dependency (openssl) and a locked,
+    non-aggressive dependency (libfoo), which are kept from installed records only.
+    """
+    channel = tmp_path / "channel"
+    _make_noarch_package(channel, "openssl", "1.0")
+    _make_noarch_package(channel, "libfoo", "1.0")
+    _make_noarch_package(channel, "app", "1.0", depends=("openssl", "libfoo"))
+    _make_noarch_package(channel, "numpy", "1.0")
+    prefix = tmp_path / "env"
+    condarc = tmp_path / ".condarc"
+    condarc.write_text("channels: []  #!final\naggressive_update_packages: [openssl]  #!final\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("CONDARC", str(condarc))
+    monkeypatch.delenv("CONDA_CHANNELS", raising=False)
+    conda_cli(
+        "create",
+        f"--prefix={prefix}",
+        "--solver=rattler",
+        "--yes",
+        "--override-channels",
+        f"--channel={channel}",
+        "app",
+        "numpy",
+    )
+
+    config, _, _ = conda_cli("config", "--show", "channels", "--json")
+    assert json.loads(config)["channels"] == []
+
+    out, _, _ = conda_cli(
+        "remove",
+        f"--prefix={prefix}",
+        "--solver=rattler",
+        "--dry-run",
+        "--json",
+        "numpy",
+        raises=DryRunExit,
+    )
+
+    result = json.loads(out)
+    unlinked = {pkg["name"] for pkg in result["actions"].get("UNLINK", [])}
+    assert unlinked == {"numpy"}
+    assert not result["actions"].get("LINK")
+    assert package_is_installed(prefix, "libfoo")
+
+
 class TestRattlerSolver(SolverTests):
     @property
     def solver_class(self) -> type[Solver]:

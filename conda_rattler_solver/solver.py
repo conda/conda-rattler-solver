@@ -748,6 +748,12 @@ class RattlerSolver(Solver):
             "pinned_packages": [
                 conda_record_to_rattler_record(record) for record in pinned_packages
             ],
+            # Keep unlocked installed packages selectable even without channel repodata.
+            "additional_packages": [
+                conda_record_to_rattler_record(record)
+                for name, record in in_state.installed.items()
+                if name not in remove
+            ],
         }
 
     # endregion
