@@ -260,6 +260,53 @@ def test_remove_follows_pin_that_rejects_running_conda(
     assert records == {"conda": "26.10.0"}
 
 
+@pytest.mark.usefixtures("reset_conda_context", "temp_package_cache")
+def test_remove_without_channels(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    conda_cli: CondaCLIFixture,
+) -> None:
+    """An installed aggressive-update dependency is still a candidate on remove (#273)."""
+    channel = tmp_path / "channel"
+    _make_noarch_package(channel, "openssl", "1.0")
+    _make_noarch_package(channel, "app", "1.0", depends=("openssl",))
+    _make_noarch_package(channel, "numpy", "1.0")
+    prefix = tmp_path / "env"
+    condarc = tmp_path / ".condarc"
+    condarc.write_text("channels: []  #!final\naggressive_update_packages: [openssl]  #!final\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("CONDARC", str(condarc))
+    monkeypatch.delenv("CONDA_CHANNELS", raising=False)
+    conda_cli(
+        "create",
+        f"--prefix={prefix}",
+        "--solver=rattler",
+        "--yes",
+        "--override-channels",
+        f"--channel={channel}",
+        "app",
+        "numpy",
+    )
+
+    config, _, _ = conda_cli("config", "--show", "channels", "--json")
+    assert json.loads(config)["channels"] == []
+
+    out, _, _ = conda_cli(
+        "remove",
+        f"--prefix={prefix}",
+        "--solver=rattler",
+        "--dry-run",
+        "--json",
+        "numpy",
+        raises=DryRunExit,
+    )
+
+    result = json.loads(out)
+    assert {pkg["name"] for pkg in result["actions"]["UNLINK"]} == {"numpy"}
+    assert not result["actions"].get("LINK")
+
+
 class TestRattlerSolver(SolverTests):
     @property
     def solver_class(self) -> type[Solver]:
