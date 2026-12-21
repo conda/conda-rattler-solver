@@ -15,3 +15,4 @@ Authors are sorted alphabetically.
 * dependabot[bot]
 * h-vetinari
 * jaimergp
+* pre-commit-ci[bot]
