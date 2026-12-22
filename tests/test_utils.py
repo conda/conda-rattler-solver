@@ -34,14 +34,6 @@ if TYPE_CHECKING:
 class _FakeIndex:
     """Minimal stand-in for RattlerIndexHelper."""
 
-    def __init__(self, channel_name: str, newer_records: list[PackageRecord]):
-        self.channels = [SimpleNamespace(canonical_name=channel_name)]
-        self._newer_records = newer_records
-
-    def search(self, spec, search_expanded_index: bool = False):
-class _FakeIndex:
-    """Minimal stand-in for RattlerIndexHelper."""
-
     def __init__(
         self,
         channel_name: str,
