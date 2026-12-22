@@ -3,26 +3,32 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
+import msgpack
 import pytest
 import rattler
 from conda import __version__ as _conda_version
+from conda._private.zstd import compress
 from conda.base.context import reset_context
+from conda.gateways.shards import build_repodata_subset
 from conda.models.channel import Channel
 from conda.models.enums import PackageType
 from conda.models.records import PackageRecord, PrefixRecord
 
 import conda_rattler_solver.utils as utils_module
+from conda_rattler_solver.index import RattlerIndexHelper
+from conda_rattler_solver.state import SolverInputState
 from conda_rattler_solver.utils import notify_conda_outdated, rattler_build_string
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from conda_rattler_solver.index import RattlerIndexHelper
+    from conda.testing.fixtures import HttpTestServerFixture
 
 
 class _FakeIndex:
@@ -145,6 +151,50 @@ def test_notify_conda_outdated_message(
     stderr = capsys.readouterr().err
     assert "WARNING: A newer version of conda exists" in stderr
     assert re.search(expected_snippet, stderr)
+
+
+def test_notify_conda_outdated_loads_only_conda_shard(
+    http_test_server: HttpTestServerFixture,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The dependency's shard is missing, so the check fails if it follows dependencies."""
+    record = {
+        "name": "conda",
+        "version": "99.0.0",
+        "build": "0",
+        "build_number": 0,
+        "depends": ["dependency"],
+    }
+    shard = compress(msgpack.packb({"packages.conda": {"conda-99.0.0-0.conda": record}}))
+    digest = hashlib.sha256(shard).digest()
+    shard_index = {
+        "info": {"subdir": "noarch", "base_url": "", "shards_base_url": ""},
+        "version": 1,
+        "shards": {"conda": digest, "dependency": bytes(32)},
+    }
+    noarch = http_test_server.directory / "noarch"
+    noarch.mkdir()
+    (noarch / f"{digest.hex()}.msgpack.zst").write_bytes(shard)
+    (noarch / "repodata_shards.msgpack.zst").write_bytes(compress(msgpack.packb(shard_index)))
+
+    _write_current_conda_prefix_record(tmp_path / "conda-meta", http_test_server.url)
+    monkeypatch.setenv("CONDA_NOTIFY_OUTDATED_CONDA", "true")
+    monkeypatch.setenv("CONDA_QUIET", "false")
+    monkeypatch.setenv("CONDA_ROOT_PREFIX", str(tmp_path))
+    reset_context()
+
+    prefix = tmp_path / "env"
+    index = RattlerIndexHelper(
+        channels=[Channel(http_test_server.url)],
+        subdirs=("noarch",),
+        in_state=SolverInputState(prefix),
+        build_repodata_subset=build_repodata_subset,
+    )
+    notify_conda_outdated(prefix=prefix, index=index, final_state=())
+
+    assert "latest version: 99.0.0" in capsys.readouterr().err
 
 
 @pytest.mark.usefixtures("solver_rattler")
