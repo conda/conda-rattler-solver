@@ -1,0 +1,19 @@
+### Enhancements
+
+* Speed up solves with sharded repodata by no longer loading the dependencies of `conda` when checking for a newer version of it. (#297)
+
+### Bug fixes
+
+* Don't fail a solve when the check for a newer `conda` can't load its shard. (#297)
+
+### Deprecations
+
+* <news item>
+
+### Docs
+
+* <news item>
+
+### Other
+
+* <news item>
