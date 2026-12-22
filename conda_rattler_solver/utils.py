@@ -11,6 +11,7 @@ from textwrap import dedent
 from typing import TYPE_CHECKING
 
 import rattler
+from conda import CondaError
 from conda import __version__ as _conda_version
 from conda.base.constants import KNOWN_SUBDIRS, REPODATA_FN, UNKNOWN_CHANNEL
 from conda.base.context import context
@@ -347,7 +348,11 @@ def notify_conda_outdated(
             return
 
     # check if the loaded index contains records that match a more recent conda version
-    conda_newer_records = list(index.search(conda_newer_str, search_expanded_index=True))
+    try:
+        conda_newer_records = list(index.search(conda_newer_str, search_expanded_index=True))
+    except (CondaError, OSError):  # OSError includes requests' errors and timeouts
+        log.debug("Could not load conda for the outdated conda check", exc_info=True)
+        return
 
     # print instructions to stderr if we found a newer conda
     if conda_newer_records:

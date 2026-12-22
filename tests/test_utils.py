@@ -153,13 +153,18 @@ def test_notify_conda_outdated_message(
     assert re.search(expected_snippet, stderr)
 
 
+@pytest.mark.parametrize("blocked", [False, True], ids=["available", "blocked"])
 def test_notify_conda_outdated_loads_only_conda_shard(
     http_test_server: HttpTestServerFixture,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    blocked: bool,
 ) -> None:
-    """The dependency's shard is missing, so the check fails if it follows dependencies."""
+    """
+    The dependency's shard is missing, so the warning is lost if the check follows dependencies.
+    A channel that doesn't serve conda's shard must not break the solve.
+    """
     record = {
         "name": "conda",
         "version": "99.0.0",
@@ -176,13 +181,15 @@ def test_notify_conda_outdated_loads_only_conda_shard(
     }
     noarch = http_test_server.directory / "noarch"
     noarch.mkdir()
-    (noarch / f"{digest.hex()}.msgpack.zst").write_bytes(shard)
+    if not blocked:
+        (noarch / f"{digest.hex()}.msgpack.zst").write_bytes(shard)
     (noarch / "repodata_shards.msgpack.zst").write_bytes(compress(msgpack.packb(shard_index)))
 
     _write_current_conda_prefix_record(tmp_path / "conda-meta", http_test_server.url)
     monkeypatch.setenv("CONDA_NOTIFY_OUTDATED_CONDA", "true")
     monkeypatch.setenv("CONDA_QUIET", "false")
     monkeypatch.setenv("CONDA_ROOT_PREFIX", str(tmp_path))
+    monkeypatch.setenv("CONDA_PKGS_DIRS", str(tmp_path / "pkgs"))
     reset_context()
 
     prefix = tmp_path / "env"
@@ -194,7 +201,7 @@ def test_notify_conda_outdated_loads_only_conda_shard(
     )
     notify_conda_outdated(prefix=prefix, index=index, final_state=())
 
-    assert "latest version: 99.0.0" in capsys.readouterr().err
+    assert ("latest version: 99.0.0" in capsys.readouterr().err) is not blocked
 
 
 @pytest.mark.usefixtures("solver_rattler")
