@@ -43,8 +43,10 @@ class _FakeIndex:
         self.channels = [SimpleNamespace(canonical_name=channel_name)]
         self._newer_records = newer_records
         self._error = error
+        self.searched = False
 
     def search(self, spec, search_expanded_index: bool = False):
+        self.searched = True
         if self._error is not None:
             raise self._error
         return self._newer_records
