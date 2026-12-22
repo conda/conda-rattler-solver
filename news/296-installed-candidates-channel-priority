@@ -1,0 +1,19 @@
+### Enhancements
+
+* <news item>
+
+### Bug fixes
+
+* <news item>
+
+### Deprecations
+
+* <news item>
+
+### Docs
+
+* Remove the channel priority limitation now that installed packages are passed to the solver as `additional_packages`, and re-enable the `test_channel_priority_churn_minimized_2_rattler` solver test. (#296)
+
+### Other
+
+* <news item>
