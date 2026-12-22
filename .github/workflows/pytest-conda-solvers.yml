@@ -130,7 +130,6 @@ jobs:
         env:
           # The deselects below are grouped by the issue that removes them:
           # - #140, #130: test_conda_downgrade_1_rattler, test_conda_downgrade_4_rattler
-          # - additional_packages change: test_channel_priority_churn_minimized_2_rattler
           # - #147 (B190): test_channel_qualified_dependency. The strict rattler
           #   xfail XPASSes with py-rattler 0.30 and should be removed upstream.
           # - #154 (B007c, I004b): test_unsatisfiable_from_channel_1_3_rattler and
@@ -139,7 +138,6 @@ jobs:
           PYTEST_ADDOPTS: >-
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_conda_downgrade_1_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_conda_downgrade_4_rattler
-            --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_channel_priority_churn_minimized_2_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_channel_qualified_dependency
             --deselect pytest_conda_solvers/conda-solver-tests/basic.yaml::test_unsatisfiable_from_channel_1_3_rattler
             --deselect pytest_conda_solvers/conda-solver-tests/integration.yaml::pinned_1_4_libmamba

@@ -16,17 +16,6 @@ packages, is not supported. This limitation is shared with `libmamba`. If you
 depend on packages that select variants through `features`, use the `classic`
 solver for those environments.
 
-## Channel priority
-
-% TODO: remove the paragraph below when PR #181 (additional_packages, issue
-% #174) is merged. It drops the xfail on the test for this case.
-
-With `channel_priority: strict`, if an installed package came from a channel
-that is no longer in your configuration and one of your active channels also
-provides it, conda-rattler-solver replaces it with the active channel's build,
-even when that means a downgrade. `classic` keeps the installed package. If
-you need to keep it, add the original channel back or pin the package.
-
 ## Error messages
 
 For unsatisfiable dependency conflicts, conda-rattler-solver reports
