@@ -350,7 +350,7 @@ def notify_conda_outdated(
     # check if the loaded index contains records that match a more recent conda version
     try:
         conda_newer_records = list(index.search(conda_newer_str, search_expanded_index=True))
-    except (CondaError, OSError):  # OSError includes requests' errors and timeouts
+    except (CondaError, OSError, ValueError, ZstdError):
         log.debug("Could not load conda for the outdated conda check", exc_info=True)
         return
 

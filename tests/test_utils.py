@@ -13,7 +13,7 @@ import msgpack
 import pytest
 import rattler
 from conda import __version__ as _conda_version
-from conda._private.zstd import compress
+from conda._private.zstd import ZstdError, compress
 from conda.base.context import reset_context
 from conda.gateways.shards import build_repodata_subset
 from conda.models.channel import Channel
@@ -39,6 +39,22 @@ class _FakeIndex:
         self._newer_records = newer_records
 
     def search(self, spec, search_expanded_index: bool = False):
+class _FakeIndex:
+    """Minimal stand-in for RattlerIndexHelper."""
+
+    def __init__(
+        self,
+        channel_name: str,
+        newer_records: list[PackageRecord],
+        error: Exception | None = None,
+    ):
+        self.channels = [SimpleNamespace(canonical_name=channel_name)]
+        self._newer_records = newer_records
+        self._error = error
+
+    def search(self, spec, search_expanded_index: bool = False):
+        if self._error is not None:
+            raise self._error
         return self._newer_records
 
 
@@ -151,6 +167,31 @@ def test_notify_conda_outdated_message(
     stderr = capsys.readouterr().err
     assert "WARNING: A newer version of conda exists" in stderr
     assert re.search(expected_snippet, stderr)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(OSError("connection reset"), id="oserror"),
+        pytest.param(msgpack.exceptions.FormatError("invalid shard"), id="msgpack-error"),
+        pytest.param(ZstdError("corrupt shard"), id="zstd-error"),
+    ],
+)
+def test_notify_conda_outdated_ignores_search_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    channel_name = "test-channel"
+    _write_current_conda_prefix_record(tmp_path / "conda-meta", channel_name)
+    monkeypatch.setenv("CONDA_NOTIFY_OUTDATED_CONDA", "true")
+    monkeypatch.setenv("CONDA_QUIET", "false")
+    monkeypatch.setenv("CONDA_ROOT_PREFIX", str(tmp_path))
+    reset_context()
+
+    index = _FakeIndex(channel_name, [], error=error)
+    notify_conda_outdated(prefix=str(tmp_path), index=index, final_state=())
+    assert index.searched
 
 
 @pytest.mark.parametrize("blocked", [False, True], ids=["available", "blocked"])
