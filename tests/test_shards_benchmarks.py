@@ -60,6 +60,7 @@ def _load_shards(data) -> RattlerIndexHelper:
     index._plan = []
     index._subdirs = ("linux-64",)
     index.in_state = None
+    index._filter_exclude_newer = False
     index._index = index._load_repo_info_from_shards(data)
     return index
 

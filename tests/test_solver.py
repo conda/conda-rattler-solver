@@ -26,6 +26,7 @@ from conda._private.shards import ShardLike
 from conda.base.constants import DEFAULT_CHANNELS, UpdateModifier
 from conda.base.context import context, reset_context
 from conda.common.compat import on_linux, on_mac, on_win
+from conda.core.exclude_newer import ExcludeNewerPolicy
 from conda.core.prefix_data import PrefixData
 from conda.exceptions import (
     DryRunExit,
@@ -338,6 +339,146 @@ class TestRattlerSolver(SolverTests):
                 "test_unintentional_feature_downgrade",
             ],
         }
+
+
+def test_solver_declares_exclude_newer_support() -> None:
+    assert Solver.supports_exclude_newer_global is True
+    assert Solver.supports_exclude_newer_channel is True
+    assert Solver.supports_exclude_newer_package is True
+
+
+def test_global_exclude_newer_uses_indexed_time_and_keeps_unknown_time(tmp_path: Path) -> None:
+    now = 1_700_000_000
+    day = 86_400
+    channel_dir = tmp_path / "channel" / "noarch"
+    channel_dir.mkdir(parents=True)
+    records = {}
+    for version, indexed_timestamp in (("1.0", now - 2 * day), ("2.0", now), ("3.0", None)):
+        record = {
+            "name": "policy-test",
+            "version": version,
+            "build": "0",
+            "build_number": 0,
+            "depends": [],
+            "subdir": "noarch",
+            "noarch": "generic",
+        }
+        if indexed_timestamp is not None:
+            record["timestamp"] = (now - 2 * day) * 1000
+            record["indexed_timestamp"] = indexed_timestamp * 1000
+        records[f"policy-test-{version}-0.tar.bz2"] = record
+    (channel_dir / "repodata.json").write_text(
+        json.dumps({"info": {"subdir": "noarch"}, "packages": records, "packages.conda": {}})
+    )
+
+    policy = ExcludeNewerPolicy(global_cutoff=now - day)
+    prefix = tmp_path / "env"
+    solver = Solver(
+        prefix=prefix,
+        channels=(Channel(str(channel_dir.parent)),),
+        subdirs=("noarch",),
+        specs_to_add=("policy-test",),
+    )
+    solver.exclude_newer_policy = policy
+    in_state = SolverInputState(prefix, requested=("policy-test",))
+    out_state = SolverOutputState(solver_input_state=in_state)
+    index = RattlerIndexHelper(
+        channels=(Channel(str(channel_dir.parent)),),
+        subdirs=("noarch",),
+        exclude_newer_policy=policy,
+    )
+
+    solution = solver._solve_attempt(in_state, out_state, index)
+
+    assert isinstance(solution, list)
+    assert [(record.name.source, str(record.version)) for record in solution] == [
+        ("policy-test", "3.0")
+    ]
+    # rattler applied the cutoff; the index still holds every record.
+    assert index.exclude_newer_cutoff is not None
+    assert {record.version for record in index.search("policy-test")} == {"1.0", "2.0", "3.0"}
+    old_record = next(index.search("policy-test=1.0"))
+    assert old_record.get("indexed_timestamp") == now - 2 * day
+
+    old_solver = Solver(
+        prefix=prefix,
+        channels=(Channel(str(channel_dir.parent)),),
+        subdirs=("noarch",),
+        specs_to_add=("policy-test=1.0",),
+    )
+    old_solver.exclude_newer_policy = policy
+    old_in_state = SolverInputState(prefix, requested=("policy-test=1.0",))
+    old_out_state = SolverOutputState(solver_input_state=old_in_state)
+    old_out_state = old_solver._solving_loop(old_in_state, old_out_state, index)
+    assert old_out_state.records["policy-test"].get("indexed_timestamp") == now - 2 * day
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        ExcludeNewerPolicy(global_cutoff=1_700_000_000 - 86_400),
+        ExcludeNewerPolicy.from_values("", {"keep": "1d", "other": "1d"}, now=1_700_000_000),
+    ],
+    ids=["rattler-cutoff", "python-filter"],
+)
+def test_exclude_newer_keeps_installed_records_past_cutoff(
+    tmp_path: Path, policy: ExcludeNewerPolicy
+) -> None:
+    """The cutoff applies to new records only; an installed package past it stays."""
+    now = 1_700_000_000
+    day = 86_400
+    channel_dir = tmp_path / "channel" / "noarch"
+    channel_dir.mkdir(parents=True)
+    records = {
+        f"{name}-{version}-0.tar.bz2": {
+            "name": name,
+            "version": version,
+            "build": "0",
+            "build_number": 0,
+            "depends": [],
+            "subdir": "noarch",
+            "noarch": "generic",
+            "timestamp": indexed_timestamp * 1000,
+            "indexed_timestamp": indexed_timestamp * 1000,
+        }
+        for name in ("keep", "other")
+        for version, indexed_timestamp in (("1.0", now - 2 * day), ("2.0", now))
+    }
+    (channel_dir / "repodata.json").write_text(
+        json.dumps({"info": {"subdir": "noarch"}, "packages": records, "packages.conda": {}})
+    )
+    prefix = tmp_path / "env"
+    (prefix / "conda-meta").mkdir(parents=True)
+    PrefixData(prefix)._prefix_records["keep"] = PrefixRecord(
+        name="keep",
+        version="2.0",
+        build="0",
+        build_number=0,
+        depends=[],
+        channel=channel_dir.parent.as_uri(),
+        subdir="noarch",
+        fn="keep-2.0-0.tar.bz2",
+        url=f"{channel_dir.as_uri()}/keep-2.0-0.tar.bz2",
+        timestamp=now,
+        indexed_timestamp=now,
+    )
+    channels = (Channel(str(channel_dir.parent)),)
+    solver = Solver(prefix=prefix, channels=channels, subdirs=("noarch",), specs_to_add=("other",))
+    solver.exclude_newer_policy = policy
+    in_state = SolverInputState(prefix, requested=("other",))
+    out_state = SolverOutputState(solver_input_state=in_state)
+    index = RattlerIndexHelper(channels=channels, subdirs=("noarch",), exclude_newer_policy=policy)
+
+    solution = solver._solve_attempt(in_state, out_state, index)
+
+    assert isinstance(solution, list)
+    assert {record.name.source: str(record.version) for record in solution} == {
+        "keep": "2.0",
+        "other": "1.0",
+    }
+    # conda links exported records as-is, so the kept record keeps its timestamps.
+    (kept,) = (record for record in solution if record.name.source == "keep")
+    assert kept.indexed_timestamp.timestamp() == kept.timestamp.timestamp() == now
 
 
 def test_python_downgrade_reinstalls_noarch_packages(
