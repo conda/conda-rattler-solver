@@ -389,14 +389,15 @@ class RattlerIndexHelper:
         self, package_names: list[str]
     ) -> dict[str, _ChannelRepoInfo]:
         """
-        Builds the repodata subset for a set of packages. Only applicable to sharded channels.
+        Load the shards for a set of packages, without their dependencies. Only applicable to
+        sharded channels.
         """
         result: dict[str, _ChannelRepoInfo] = {}
         urls = self._channel_urls
         if self.build_repodata_subset and _is_sharded_repodata_enabled():
             urls_to_channel = {url: Channel.from_url(url) for url in urls}
             channel_data = self.build_repodata_subset(
-                package_names, urls_to_channel, repodata_version=3
+                package_names, urls_to_channel, repodata_version=3, depth=0
             )
             log.debug(
                 "build_repodata_subset returned channels: %s",
