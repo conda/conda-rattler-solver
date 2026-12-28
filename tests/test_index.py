@@ -15,9 +15,11 @@ from typing import TYPE_CHECKING
 import msgpack
 import pytest
 import rattler
+from conda._private.shards import ShardLike
 from conda._private.zstd import compress
 from conda.base.context import context, reset_context
 from conda.common.url import path_to_url
+from conda.core.exclude_newer import ExcludeNewerPolicy
 from conda.core.subdir_data import SubdirData
 from conda.gateways.logging import initialize_logging
 from conda.gateways.shards import build_repodata_subset
@@ -43,6 +45,8 @@ if TYPE_CHECKING:
 
 initialize_logging()
 DATA = Path(__file__).parent / "data"
+NOW = 1_700_000_000.0
+DAY = 86400
 
 CONDA_FORGE_WITH_SHARDS = "conda-forge"
 
@@ -584,6 +588,460 @@ def test_expanded_search_preserves_authenticated_downloads(http_test_server, mon
     assert record.channel.url(with_credentials=True) == f"{authenticated}/noarch"
     download_base = info["base_url"] if use_cdn else f"{authenticated}/noarch/"
     assert record.url == f"{download_base}{filename}"
+
+
+def test_exclude_newer_prefers_indexed_timestamp(tmp_path: Path):
+    noarch = tmp_path / "noarch"
+    noarch.mkdir()
+
+    def record(version: str, timestamp: float, indexed_timestamp: float | None) -> dict:
+        return {
+            "name": "foo",
+            "version": version,
+            "build": "0",
+            "build_number": 0,
+            "depends": [],
+            "timestamp": int(timestamp),
+            **({"indexed_timestamp": int(indexed_timestamp)} if indexed_timestamp else {}),
+        }
+
+    repodata = {
+        "info": {"subdir": "noarch"},
+        "packages": {
+            "foo-1.0-0.tar.bz2": record("1.0", NOW - 3 * DAY, NOW - 2 * DAY),
+            "foo-2.0-0.tar.bz2": record("2.0", NOW - 2 * DAY, NOW),
+            "foo-3.0-0.tar.bz2": record("3.0", NOW - 2 * DAY, None),
+        },
+        "packages.conda": {},
+    }
+    (noarch / "repodata.json").write_text(json.dumps(repodata))
+
+    index = RattlerIndexHelper(
+        channels=(Channel(str(tmp_path)),),
+        subdirs=("noarch",),
+        # A package override keeps filtering in Python; a lone global cutoff goes to rattler.
+        exclude_newer_policy=ExcludeNewerPolicy.from_values("", {"foo": "1d"}, now=NOW),
+    )
+
+    assert {record.version for record in index.search("foo")} == {"1.0", "3.0"}
+
+
+def test_inactive_policy_preserves_indexed_timestamp(tmp_path: Path):
+    noarch = tmp_path / "noarch"
+    noarch.mkdir()
+    (noarch / "repodata.json").write_text(
+        json.dumps(
+            {
+                "info": {"subdir": "noarch"},
+                "packages": {
+                    "foo-1.0-0.tar.bz2": {
+                        "name": "foo",
+                        "version": "1.0",
+                        "build": "0",
+                        "build_number": 0,
+                        "depends": [],
+                        "timestamp": int((NOW - 3 * DAY) * 1000),
+                        "indexed_timestamp": int((NOW - 2 * DAY) * 1000),
+                    }
+                },
+                "packages.conda": {},
+            }
+        )
+    )
+    index = RattlerIndexHelper(channels=(Channel(str(tmp_path)),), subdirs=("noarch",))
+
+    assert next(index.search("foo")).get("indexed_timestamp") == NOW - 2 * DAY
+
+
+@pytest.mark.parametrize(
+    ("name", "channel_url", "timestamp", "expected"),
+    [
+        ("openssl", "https://example.test/conda/linux-64", NOW - 60, True),
+        ("numpy", "https://example.test/conda/linux-64", NOW - 2 * DAY, True),
+        ("scipy", "https://example.test/conda/linux-64", NOW - 2 * DAY, False),
+        ("scipy", "https://other.example.test/conda/linux-64", NOW - 2 * DAY, True),
+        ("scipy", "https://unrestricted.example.test/conda/linux-64", NOW - 60, True),
+    ],
+)
+def test_exclude_newer_record_filter_honors_package_and_channel_overrides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    channel_url: str,
+    timestamp: float,
+    expected: bool,
+):
+    policy = ExcludeNewerPolicy.from_values(
+        "1d",
+        {"openssl": "false", "numpy": "1d"},
+        channel_settings=(
+            {"channel": "https://example.test/conda", "exclude_newer": "3d"},
+            {"channel": "https://unrestricted.example.test/conda", "exclude_newer": False},
+        ),
+        now=NOW,
+    )
+    filename = f"{name}-1.0-0.tar.bz2"
+    json_path = tmp_path / "repodata.json"
+    json_path.write_text(
+        json.dumps(
+            {
+                "info": {"subdir": "linux-64"},
+                "packages": {
+                    filename: {
+                        "name": name,
+                        "version": "1.0",
+                        "build": "0",
+                        "build_number": 0,
+                        "depends": [],
+                        "timestamp": int(timestamp * 1000),
+                    }
+                },
+                "packages.conda": {},
+            }
+        )
+    )
+    monkeypatch.setattr(RattlerIndexHelper, "_fetch_channel", lambda self, url: (url, json_path))
+    index = RattlerIndexHelper(
+        channels=(channel_url.rsplit("/", 1)[0],),
+        subdirs=("linux-64",),
+        exclude_newer_policy=policy,
+    )
+
+    assert bool(list(index.search(name))) is expected
+
+
+@pytest.mark.parametrize(
+    ("package_group", "extension"),
+    [
+        ("packages", "tar.bz2"),
+        ("packages.conda", "conda"),
+        ("v3.tar.bz2", "tar.bz2"),
+        ("v3.conda", "conda"),
+        ("v3.whl", "whl"),
+    ],
+)
+def test_exclude_newer_filters_all_repodata_groups(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    package_group: str,
+    extension: str,
+):
+    policy = ExcludeNewerPolicy.from_values(
+        "",
+        {},
+        channel_settings=({"channel": "https://example.test/conda", "exclude_newer": "1d"},),
+        now=NOW,
+    )
+    channel_url = "https://example.test/conda/linux-64"
+    repodata = {
+        "info": {"subdir": "linux-64"},
+        "packages": {},
+        "packages.conda": {},
+        "v3": {"tar.bz2": {}, "conda": {}, "whl": {}},
+    }
+    group = (
+        repodata["v3"][package_group[3:]]
+        if package_group.startswith("v3.")
+        else repodata[package_group]
+    )
+    for name, timestamp in (("old", NOW - 2 * DAY), ("new", NOW - 60)):
+        key = f"{name}-1.0-0" if package_group.startswith("v3.") else f"{name}-1.0-0.{extension}"
+        group[key] = {
+            "name": name,
+            "version": "1.0",
+            "build": "0",
+            "build_number": 0,
+            "depends": [],
+            "fn": f"{name}-1.0-0.{extension}",
+            "url": f"{channel_url}/{name}-1.0-0.{extension}",
+            "timestamp": int(timestamp * 1000),
+        }
+    unknown_key = (
+        "unknown-1.0-0" if package_group.startswith("v3.") else f"unknown-1.0-0.{extension}"
+    )
+    group[unknown_key] = {
+        "name": "unknown",
+        "version": "1.0",
+        "build": "0",
+        "build_number": 0,
+        "depends": [],
+        "fn": f"unknown-1.0-0.{extension}",
+        "url": f"{channel_url}/unknown-1.0-0.{extension}",
+    }
+
+    json_path = tmp_path / "repodata.json"
+    json_path.write_text(json.dumps(repodata))
+    monkeypatch.setattr(RattlerIndexHelper, "_fetch_channel", lambda self, url: (url, json_path))
+    index = RattlerIndexHelper(
+        channels=("https://example.test/conda",),
+        subdirs=("linux-64",),
+        exclude_newer_policy=policy,
+    )
+    records = index.get_info(channel_url).repo.load_all_records(rattler.PackageFormatSelection.ALL)
+
+    assert {record.file_name for record in records} == {
+        f"old-1.0-0.{extension}",
+        f"unknown-1.0-0.{extension}",
+    }
+
+
+@pytest.mark.parametrize(
+    ("selector", "kept"),
+    [
+        ("https://example.test/conda/*/numpy-*", {"scipy", "wheel"}),
+        ("https://files.example.test/packages", {"numpy", "scipy"}),
+        ("https://example.test/conda", set()),
+    ],
+)
+def test_exclude_newer_channel_selectors_match_package_urls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    selector: str,
+    kept: set[str],
+):
+    """URL globs and a package's own download URL select single packages."""
+
+    def record(name: str) -> dict:
+        return {
+            "name": name,
+            "version": "1.0",
+            "build": "0",
+            "build_number": 0,
+            "depends": [],
+            "timestamp": int((NOW - 60) * 1000),
+        }
+
+    wheel_url = "https://files.example.test/packages/wheel-1.0-py3-none-any.whl"
+    repodata = {
+        "info": {"subdir": "linux-64"},
+        "packages": {f"{name}-1.0-0.tar.bz2": record(name) for name in ("numpy", "scipy")},
+        "packages.conda": {},
+        "v3": {"whl": {"wheel-1.0-0": {**record("wheel"), "url": wheel_url}}},
+    }
+    json_path = tmp_path / "repodata.json"
+    json_path.write_text(json.dumps(repodata))
+    monkeypatch.setattr(RattlerIndexHelper, "_fetch_channel", lambda self, url: (url, json_path))
+    policy = ExcludeNewerPolicy.from_values(
+        "", {}, channel_settings=({"channel": selector, "exclude_newer": "1d"},), now=NOW
+    )
+    index = RattlerIndexHelper(
+        channels=("https://example.test/conda",),
+        subdirs=("linux-64",),
+        exclude_newer_policy=policy,
+    )
+    records = index.get_info("https://example.test/conda/linux-64").repo.load_all_records(
+        rattler.PackageFormatSelection.ALL
+    )
+
+    assert {record.name.source for record in records} == kept
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize(
+    ("policy", "kept"),
+    [
+        pytest.param(ExcludeNewerPolicy(), 20_000, id="none"),
+        # rattler applies a global cutoff during the solve, so loading keeps every record.
+        pytest.param(ExcludeNewerPolicy.from_values("1d", {}, now=NOW), 20_000, id="global"),
+        pytest.param(
+            ExcludeNewerPolicy.from_values(
+                "",
+                {},
+                channel_settings=(
+                    {"channel": "https://example.test/conda", "exclude_newer": "1d"},
+                ),
+                now=NOW,
+            ),
+            10_000,
+            id="channel",
+        ),
+        pytest.param(
+            ExcludeNewerPolicy.from_values(
+                "",
+                {},
+                channel_settings=(
+                    {"channel": "https://example.test/conda/*/pkg-1*", "exclude_newer": "1d"},
+                ),
+                now=NOW,
+            ),
+            15_000,
+            id="url-glob",
+        ),
+    ],
+)
+def test_exclude_newer_repodata_load_benchmark(
+    benchmark: BenchmarkFixture,
+    tmp_path: Path,
+    policy: ExcludeNewerPolicy,
+    kept: int,
+):
+    """Load 20,000 records, every other one newer than the cutoff, under each policy shape."""
+    repodata = {
+        "info": {"subdir": "linux-64"},
+        "packages": {
+            f"pkg-{i:05}-1.0-0.tar.bz2": {
+                "name": f"pkg-{i:05}",
+                "version": "1.0",
+                "build": "0",
+                "build_number": 0,
+                "depends": [],
+                "timestamp": int((NOW - (60 if i % 2 else 2 * DAY)) * 1000),
+            }
+            for i in range(20_000)
+        },
+        "packages.conda": {},
+    }
+    json_path = tmp_path / "repodata.json"
+    json_path.write_text(json.dumps(repodata))
+    index = RattlerIndexHelper(channels=(), subdirs=("linux-64",), exclude_newer_policy=policy)
+
+    info = benchmark(index._json_to_repo_info, "https://example.test/conda/linux-64", json_path)
+
+    assert info.repo.record_count(rattler.PackageFormatSelection.ALL) == kept
+
+
+def test_exclude_newer_filters_offline_cache_by_original_channel(tmp_path: Path):
+    packages_dir = tmp_path / "pkgs"
+    packages_dir.mkdir()
+    channel_url = f"https://example.test/conda/{context.subdir}"
+    for version, timestamp in (("1.0", NOW - 2 * DAY), ("2.0", NOW - 60)):
+        filename = f"foo-{version}-0.conda"
+        info_dir = packages_dir / f"foo-{version}-0" / "info"
+        info_dir.mkdir(parents=True)
+        record = {
+            "name": "foo",
+            "version": version,
+            "build": "0",
+            "build_number": 0,
+            "depends": [],
+            "subdir": context.subdir,
+            "fn": filename,
+            "channel": channel_url,
+            "url": f"{channel_url}/{filename}",
+            "timestamp": timestamp,
+        }
+        (info_dir / "index.json").write_text(json.dumps(record))
+        (info_dir / "repodata_record.json").write_text(json.dumps(record))
+
+    policy = ExcludeNewerPolicy.from_values(
+        "",
+        {},
+        channel_settings=({"channel": "https://example.test/conda", "exclude_newer": "1d"},),
+        now=NOW,
+    )
+    index = RattlerIndexHelper(
+        channels=(),
+        subdirs=(context.subdir, "noarch"),
+        pkgs_dirs=(str(packages_dir),),
+        exclude_newer_policy=policy,
+    )
+
+    assert {record.version for record in index.search("foo")} == {"1.0"}
+
+
+def test_cache_keeps_indexed_timestamp_for_each_requested_subdir(tmp_path: Path):
+    other_subdir = "linux-64" if context.subdir != "linux-64" else "osx-arm64"
+    packages_dir = tmp_path / "pkgs"
+    info_dir = packages_dir / "foo-1.0-0" / "info"
+    info_dir.mkdir(parents=True)
+    filename = "foo-1.0-0.conda"
+    record = {
+        "name": "foo",
+        "version": "1.0",
+        "build": "0",
+        "build_number": 0,
+        "depends": [],
+        "subdir": other_subdir,
+        "fn": filename,
+        "channel": f"https://example.test/conda/{other_subdir}",
+        "url": f"https://example.test/conda/{other_subdir}/{filename}",
+        "timestamp": int(NOW * 1000),
+        "indexed_timestamp": int(NOW * 1000),
+    }
+    for filename in ("index.json", "repodata_record.json"):
+        (info_dir / filename).write_text(json.dumps(record))
+
+    index = RattlerIndexHelper(
+        channels=(),
+        subdirs=(context.subdir, other_subdir, "noarch"),
+        pkgs_dirs=(str(packages_dir),),
+    )
+
+    (found,) = index.search("foo")
+    assert found.subdir == other_subdir
+    assert found.get("indexed_timestamp") == NOW
+
+
+def test_exclude_newer_filters_sharded_v3_records():
+    url = "https://example.test/conda/noarch"
+    repodata = {"info": {"subdir": "noarch", "base_url": url}, "v3": {}}
+    for group, extension in (("tar.bz2", "tar.bz2"), ("conda", "conda"), ("whl", "whl")):
+        repodata["v3"][group] = {
+            f"foo-{version}-0": {
+                "name": "foo",
+                "version": version,
+                "build": "0",
+                "build_number": 0,
+                "depends": [],
+                "fn": f"foo-{version}-1.{extension}",
+                "url": f"{url}/foo-{version}-1.{extension}",
+                "timestamp": int(timestamp),
+                "indexed_timestamp": int(timestamp * 1000),
+            }
+            for version, timestamp in (
+                ("1.0", NOW - 2 * DAY),
+                ("2.0", NOW - 60),
+            )
+        }
+    shards = ShardLike(repodata, url)
+    shards.visit_package("foo")
+    index = RattlerIndexHelper(
+        channels=(),
+        subdirs=("noarch",),
+        exclude_newer_policy=ExcludeNewerPolicy.from_values("", {"foo": "1d"}, now=NOW),
+    )
+
+    info = next(iter(index._load_repo_info_from_shards({url: shards}).values()))
+    records = info.repo.load_all_records(rattler.PackageFormatSelection.ALL)
+
+    assert {record.file_name for record in records} == {
+        "foo-1.0-0.tar.bz2",
+        "foo-1.0-0.conda",
+        "foo-1.0-0.whl",
+    }
+
+
+def test_shard_lookup_preserves_metadata_from_loaded_repository(monkeypatch: pytest.MonkeyPatch):
+    url = "https://example.test/conda/noarch"
+    index = RattlerIndexHelper(
+        channels=(),
+        subdirs=("noarch",),
+        exclude_newer_policy=ExcludeNewerPolicy(global_cutoff=NOW - DAY),
+    )
+
+    def load(name: str):
+        filename = f"{name}-1.0-0.tar.bz2"
+        record = {
+            "name": name,
+            "version": "1.0",
+            "build": "0",
+            "build_number": 0,
+            "depends": [],
+            "timestamp": int((NOW - 3 * DAY) * 1000),
+            "indexed_timestamp": int((NOW - 2 * DAY) * 1000),
+        }
+        shards = ShardLike({"info": {"subdir": "noarch"}, "packages": {filename: record}}, url)
+        shards.visit_package(name)
+        return next(iter(index._load_repo_info_from_shards({url: shards}).values()))
+
+    index._index[url] = load("foo")
+    extra_info = load("bar")
+    monkeypatch.setattr(index, "_get_root_package_from_shard", lambda names: {url: extra_info})
+
+    assert next(index.search("foo")).get("indexed_timestamp") == NOW - 2 * DAY
+    assert next(index.search("bar", search_expanded_index=True)).get("indexed_timestamp") == (
+        NOW - 2 * DAY
+    )
 
 
 @pytest.mark.parametrize(
